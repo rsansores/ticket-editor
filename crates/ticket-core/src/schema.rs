@@ -20,7 +20,6 @@ pub const SCHEMA_VERSION: u32 = 2;
 
 /// A complete ticket layout.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct TicketDoc {
     /// Schema version of this document.
@@ -73,7 +72,6 @@ pub struct TicketDoc {
 /// parsed and evaluated with strict bounds and no panics, so a hostile document
 /// can't misbehave; a formula that fails to parse resolves to blank.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(
     feature = "utoipa",
     derive(utoipa::ToSchema),
@@ -88,8 +86,8 @@ pub struct TicketDoc {
     )
 )]
 pub struct Computed {
-    /// Unique name; the value is exposed at path `calc.<name>` (or `row.<name>`
-    /// for a band's row formula).
+    /// Name of the value, exposed at path `calc.<name>` (or `row.<name>` for a
+    /// band's row formula). A later formula of the same name replaces the value.
     #[cfg_attr(feature = "utoipa", schema(min_length = 1, max_length = 64))]
     pub name: String,
     /// The formula evaluated to produce the value.
@@ -101,16 +99,17 @@ pub struct Computed {
 /// covers flow. A band may repeat (loop) and/or be conditional; combining both
 /// gives a loop that only appears when its condition holds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketRegion))]
 pub struct Region {
-    /// Stable id of the band, unique within the document.
+    /// Id the editor selects the band by. Keep it unique among the bands; the
+    /// print does not use it.
     #[cfg_attr(feature = "utoipa", schema(min_length = 1, max_length = 64))]
     pub id: String,
     /// First content row covered (inclusive).
     #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 10000))]
     pub start_row: u32,
-    /// One past the last content row covered (exclusive); `end_row > start_row`.
+    /// One past the last content row covered (exclusive). A band whose
+    /// `end_row` is not past its `start_row` holds no element.
     #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 10000))]
     pub end_row: u32,
     /// Repeatable array path (e.g. `sale.items`). When set, the band renders
@@ -153,7 +152,6 @@ pub const MARKER_NAMES: [&str; 4] = ["cut", "feed", "beep", "drawer"];
 
 /// A simple, non-programmer condition: `<var> <op> [value]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketCondition))]
 pub struct Condition {
     /// Variable path — relative to the loop item when inside a loop, else absolute.
@@ -202,7 +200,6 @@ fn default_version() -> u32 {
 /// concrete raster; both the native and wasm renderer read these identical
 /// numbers, which is what makes the two outputs byte-for-byte equal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(
     feature = "utoipa",
     derive(utoipa::ToSchema),
@@ -276,12 +273,10 @@ impl Paper {
 ///
 /// Its OpenAPI schema (the `utoipa` feature) is written by hand in
 /// `openapi.rs`: one alternative per kind, each carrying these fields too.
-/// With the `strict` feature an unknown field is refused by the kind, since
-/// every field this struct does not name is handed to it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Element {
-    /// Stable id of the element, unique within the document. It does not change
-    /// the print.
+    /// Id the editor selects the element by. Keep it unique among the
+    /// elements; the print does not use it.
     pub id: String,
     /// Grid row (0-based, before the top margin is applied).
     pub row: u32,
@@ -308,7 +303,6 @@ pub struct Element {
 /// `{ "type": "text", "content": "TOTAL" }` or
 /// `{ "type": "variable", "path": "sale.total_amount", "length": 8 }`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ElementKind {
     /// Literal text that renders as-is.
@@ -431,7 +425,6 @@ pub enum Symbology {
 
 /// How a numeric value is rendered.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketNumberFormat))]
 pub struct NumberFormat {
     /// Number of decimal places to keep.
@@ -483,7 +476,7 @@ pub enum Align {
 
 /// How a color image is reduced to 1-bit black/white for a thermal printer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", from = "ImageModeRepr")]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImageMode {
     /// Every pixel darker than `level` becomes black. Crisp for logos / line art.
     Threshold {
@@ -497,26 +490,6 @@ pub enum ImageMode {
 impl Default for ImageMode {
     fn default() -> Self {
         ImageMode::Threshold { level: 128 }
-    }
-}
-
-/// What [`ImageMode`] is read through: `Dither` as a struct variant, so the
-/// `strict` feature can refuse an unknown field beside its `kind` too (a unit
-/// variant of a tagged enum ignores them).
-#[derive(Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
-#[serde(tag = "kind", rename_all = "snake_case")]
-enum ImageModeRepr {
-    Threshold { level: u8 },
-    Dither {},
-}
-
-impl From<ImageModeRepr> for ImageMode {
-    fn from(repr: ImageModeRepr) -> Self {
-        match repr {
-            ImageModeRepr::Threshold { level } => ImageMode::Threshold { level },
-            ImageModeRepr::Dither {} => ImageMode::Dither,
-        }
     }
 }
 
@@ -539,7 +512,6 @@ pub enum VAlign {
 
 /// Per-element visual styling.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "strict", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketStyle))]
 pub struct Style {
     /// Render with the bold face.

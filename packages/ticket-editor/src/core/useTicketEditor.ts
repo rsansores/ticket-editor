@@ -29,7 +29,7 @@ import {
 import { ticketPdf } from '../lib/pdf'
 import { DOTS_PER_MM, PAPER_PRESETS, presetForDotWidth, STANDARD_DOT_WIDTHS } from '../lib/paper'
 import { provideEditorI18n, type Messages } from '../i18n'
-import { RESERVED_ROW_NAMES, SCHEMA_VERSION } from '../types'
+import { NUMBER_FORMAT_DEFAULTS, RESERVED_ROW_NAMES, SCHEMA_VERSION } from '../types'
 import type {
   Computed,
   ComputedResult,
@@ -111,9 +111,12 @@ function displayNumber(raw: string, fmt: NumberFormat): string {
   const n = Number(raw.trim().replace(/,/g, ''))
   if (!Number.isFinite(n)) return raw
   const [int, frac] = Math.abs(n)
-    .toFixed(Math.max(0, fmt.decimals ?? 2))
+    .toFixed(Math.max(0, fmt.decimals ?? NUMBER_FORMAT_DEFAULTS.decimals))
     .split('.')
-  const grouped = fmt.thousands ? int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : int
+  const grouped =
+    (fmt.thousands ?? NUMBER_FORMAT_DEFAULTS.thousands)
+      ? int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+      : int
   return (n < 0 ? '-' : '') + grouped + (frac ? `.${frac}` : '')
 }
 

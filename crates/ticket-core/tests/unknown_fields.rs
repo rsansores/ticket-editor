@@ -1,8 +1,8 @@
-//! A field the document does not have: ignored by default, refused with the
-//! `strict` feature — at every level, with the place it was found.
+//! A field the document does not have: `TicketDoc` reads past it, and
+//! `StrictTicketDoc` refuses it — at every level, naming where it was found.
 
-use serde_json::Value;
-use ticket_core::TicketDoc;
+use serde_json::{json, Value};
+use ticket_core::{StrictTicketDoc, TicketDoc};
 
 mod common;
 use common::full_doc;
@@ -79,9 +79,8 @@ fn the_full_document_reaches_every_kind_of_object() {
     }
 }
 
-#[cfg(not(feature = "strict"))]
 #[test]
-fn by_default_an_unknown_field_is_ignored_at_every_level() {
+fn a_ticket_doc_reads_past_an_unknown_field_at_every_level() {
     for path in every_object() {
         let doc: TicketDoc =
             serde_json::from_value(with_unknown(&path)).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -90,57 +89,80 @@ fn by_default_an_unknown_field_is_ignored_at_every_level() {
     }
 }
 
-#[cfg(feature = "strict")]
 #[test]
-fn strict_still_reads_every_field_the_document_has() {
-    serde_json::from_value::<TicketDoc>(full_doc()).expect("the full document parses");
+fn strict_reads_every_field_the_format_has_and_writes_the_same_document() {
+    let strict: StrictTicketDoc =
+        serde_json::from_value(full_doc()).expect("the full document parses");
+    let plain: TicketDoc = serde_json::from_value(full_doc()).expect("parses");
+    assert_eq!(
+        serde_json::to_value(&strict).unwrap(),
+        serde_json::to_value(&plain).unwrap()
+    );
 }
 
-/// Refused at every level, and the refusal says where: the path serde reports
-/// is the unknown field's own — except on an element and inside its kind's
-/// fields (an image's `mode`, a variable's `number`), which are read after the
-/// element is buffered, so the path stops at the element and the field is
-/// named in the message.
-#[cfg(feature = "strict")]
+fn strict_refusal(doc: &Value) -> String {
+    serde_json::from_value::<StrictTicketDoc>(doc.clone())
+        .err()
+        .map(|e| e.to_string())
+        .unwrap_or_else(|| panic!("accepted: {doc}"))
+}
+
 #[test]
-fn strict_refuses_an_unknown_field_at_every_level_and_says_where() {
+fn strict_refuses_an_unknown_field_at_every_level_naming_the_object_that_holds_it() {
     for path in every_object() {
-        let json = with_unknown(&path).to_string();
-        let mut reader = serde_json::Deserializer::from_str(&json);
-        let refusal = serde_path_to_error::deserialize::<_, TicketDoc>(&mut reader)
-            .err()
-            .unwrap_or_else(|| panic!("{path}: accepted"));
-        assert!(
-            refusal
-                .inner()
-                .to_string()
-                .starts_with(&format!("unknown field `{UNKNOWN}`")),
-            "{path}: {}",
-            refusal.inner()
-        );
-        let field = if path.is_empty() {
-            UNKNOWN.to_string()
+        let refusal = strict_refusal(&with_unknown(&path));
+        let expected = if path.is_empty() {
+            format!("unknown field `{UNKNOWN}`, expected one of ")
         } else {
-            format!("{path}.{UNKNOWN}")
+            format!("at `{path}`: unknown field `{UNKNOWN}`, expected one of ")
         };
-        let reported = refusal.path().to_string();
-        let element = path
-            .find(']')
-            .filter(|_| path.starts_with("elements["))
-            .map(|end| &path[..=end]);
-        let at_the_element = element.is_some_and(|e| reported == e);
-        assert!(
-            reported == field || at_the_element,
-            "{path}: reported at {reported}"
-        );
+        assert!(refusal.starts_with(&expected), "{path}: {refusal}");
     }
 }
 
-#[cfg(feature = "strict")]
 #[test]
-fn strict_refuses_an_unknown_field_beside_a_mode_without_fields() {
+fn strict_refuses_a_field_of_another_kind() {
     let mut doc = full_doc();
-    doc["elements"][2]["mode"]["unexpected"] = Value::from(1);
+    doc["elements"][0]["path"] = json!("sale.total");
+    assert!(strict_refusal(&doc).starts_with("at `elements[0]`: unknown field `path`"));
+    let mut doc = full_doc();
+    doc["elements"][2]["mode"]["level"] = json!(128);
     assert_eq!(doc["elements"][2]["mode"]["kind"], "dither");
-    assert!(serde_json::from_value::<TicketDoc>(doc).is_err());
+    assert!(strict_refusal(&doc).starts_with("at `elements[2].mode`: unknown field `level`"));
+}
+
+#[test]
+fn strict_names_where_a_wrong_value_sits() {
+    let mut doc = full_doc();
+    doc["paper"]["width_chars"] = json!("wide");
+    assert!(
+        strict_refusal(&doc).starts_with("at `paper.width_chars`: invalid type"),
+        "{}",
+        strict_refusal(&doc)
+    );
+    let mut doc = full_doc();
+    doc["regions"][0]["computed"][0]["formula"] = json!(3);
+    assert!(strict_refusal(&doc).starts_with("at `regions[0].computed[0].formula`: invalid type"));
+    let mut doc = full_doc();
+    doc.as_object_mut().unwrap().remove("paper");
+    assert_eq!(strict_refusal(&doc), "missing field `paper`");
+}
+
+#[test]
+fn strict_is_read_inside_a_host_request_at_the_place_the_body_nests_it() {
+    #[derive(serde::Deserialize)]
+    #[allow(dead_code)]
+    struct Save {
+        doc: StrictTicketDoc,
+    }
+    let body = json!({ "doc": with_unknown("elements[1].mode") }).to_string();
+    let mut reader = serde_json::Deserializer::from_str(&body);
+    let refusal = serde_path_to_error::deserialize::<_, Save>(&mut reader)
+        .err()
+        .expect("refused");
+    assert_eq!(refusal.path().to_string(), "doc");
+    assert!(refusal
+        .inner()
+        .to_string()
+        .starts_with("at `elements[1].mode`: unknown field `unexpected`"));
 }

@@ -48,6 +48,7 @@ mod openapi;
 mod qr;
 mod render;
 mod schema;
+mod strict;
 #[cfg(feature = "validator")]
 mod validate;
 
@@ -65,6 +66,7 @@ pub use schema::{
     Region, Rounding, Style, Symbology, TicketDoc, VAlign, MARKER_NAMES, RESERVED_ROW_NAMES,
     SCHEMA_VERSION,
 };
+pub use strict::StrictTicketDoc;
 
 /// Convenience: render straight from JSON strings (the shape the wasm/HTTP
 /// boundaries actually deal in). Returns PNG bytes. Uses only the built-in font

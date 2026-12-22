@@ -98,3 +98,45 @@ fn an_error_carries_the_bounds_and_the_value_sent() {
     assert_eq!(error.params["max"], json!(128.0));
     assert_eq!(error.params["value"], json!(8.0));
 }
+
+/// `validate` and `limit_violations` name the same paths with the same codes.
+fn agree(doc: serde_json::Value) -> usize {
+    let doc: TicketDoc = serde_json::from_value(doc).expect("a document");
+    let mut expected: Vec<(String, String)> = doc
+        .limit_violations()
+        .iter()
+        .map(|v| (v.path_string(), v.rule.code().to_string()))
+        .collect();
+    expected.sort();
+    let mut validated = Vec::new();
+    if let Err(errors) = doc.validate() {
+        flatten(&errors, "", &mut validated);
+    }
+    validated.sort();
+    assert_eq!(validated, expected);
+    expected.len()
+}
+
+#[test]
+fn validate_and_limit_violations_agree_when_a_list_is_over_its_bound() {
+    let element = json!({ "id": "", "row": 0, "col": 0, "type": "text", "content": "x" });
+    let computed = json!({ "name": "", "formula": "1" });
+    let region =
+        json!({ "id": "", "start_row": 0, "end_row": 1, "computed": vec![computed.clone(); 101] });
+    // Over the bound: one finding at the list, its items unchecked.
+    let over = json!({
+        "paper": { "width_chars": 40 },
+        "elements": vec![element.clone(); 501],
+        "regions": vec![region.clone(); 101],
+        "computed": vec![computed.clone(); 101],
+    });
+    assert_eq!(agree(over), 3);
+    // Within it: every item's own finding, including a band's over-long list.
+    let within = json!({
+        "paper": { "width_chars": 40 },
+        "elements": vec![element; 3],
+        "regions": vec![region; 2],
+        "computed": vec![computed; 2],
+    });
+    assert_eq!(agree(within), 3 + 2 * 2 + 2);
+}

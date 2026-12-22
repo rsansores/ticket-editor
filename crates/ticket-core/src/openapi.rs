@@ -11,18 +11,22 @@
 //!
 //! An element alternative carries the element's own fields (`id`, `row`, …)
 //! beside its kind's, rather than an `allOf` of the two: that is the shape the
-//! JSON has, and the only one that can be published closed. With the `strict`
-//! feature every alternative is `additionalProperties: false`, as the derived
-//! objects are.
+//! JSON has, and the only one that can be published closed.
+//!
+//! [`StrictTicketDoc`] publishes the closed form: a copy of every
+//! object component under a `…Strict` name (`TicketDocStrict`,
+//! `TicketPaperStrict`, …) with `additionalProperties: false`, so an API can
+//! carry both forms in one document without their names colliding.
 //!
 //! The bounds come from [`crate::limits`], the same constants the document is
 //! checked against, and `tests/openapi.rs` holds every alternative to the
 //! fields serde reads.
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 
-#[cfg(feature = "strict")]
-use utoipa::openapi::schema::AdditionalProperties;
+use serde_json::Value;
+
 use utoipa::openapi::schema::RefBuilder;
 use utoipa::openapi::schema::{
     Discriminator, KnownFormat, ObjectBuilder, OneOfBuilder, Schema, SchemaFormat, Type,
@@ -35,7 +39,10 @@ use crate::limits::{
     MAX_DATE_FORMAT, MAX_IMAGE_DATA, MAX_LINES, MAX_NAME, MAX_PATH, MAX_ROW, MAX_Y_OFFSET, QR_SIZE,
     VARIABLE_LENGTH,
 };
-use crate::schema::{Align, Condition, Element, ImageMode, NumberFormat, Style, Symbology};
+use crate::schema::{
+    Align, Condition, Element, ImageMode, NumberFormat, Style, Symbology, TicketDoc,
+};
+use crate::strict::StrictTicketDoc;
 
 /// A component reference that carries its own description.
 fn reference<T: ToSchema>(description: &str) -> RefOr<Schema> {
@@ -98,10 +105,6 @@ fn alternative(
             object = object.required(name);
         }
     }
-    #[cfg(feature = "strict")]
-    {
-        object = object.additional_properties(Some(AdditionalProperties::FreeForm(false)));
-    }
     object.into()
 }
 
@@ -144,8 +147,8 @@ fn element_fields() -> Vec<(&'static str, RefOr<Schema>, bool)> {
         (
             "id",
             text(
-                "Stable id of the element, unique within the document. It does not \
-                 change the print.",
+                "Id the editor selects the element by. Keep it unique among the \
+                 elements; the print does not use it.",
                 Some(1),
                 MAX_NAME,
             ),
@@ -491,6 +494,97 @@ impl ToSchema for ImageMode {
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
         for ((_, name), schema) in IMAGE_MODES.iter().zip(image_modes()) {
             schemas.push(((*name).to_string(), schema));
+        }
+    }
+}
+
+// ---- StrictTicketDoc --------------------------------------------------------
+
+/// The closed copy of a component: `TicketPaper` → `TicketPaperStrict`.
+fn strict_name(name: &str) -> String {
+    format!("{name}Strict")
+}
+
+/// The components `TicketDoc` publishes, and the names of those that are
+/// objects or unions of objects — the ones a closed form differs in.
+fn open_components() -> (Vec<(String, RefOr<Schema>)>, BTreeSet<String>) {
+    let mut components = vec![(TicketDoc::name().into_owned(), TicketDoc::schema())];
+    TicketDoc::schemas(&mut components);
+    let objects = components
+        .iter()
+        .filter(|(_, schema)| {
+            let json = serde_json::to_value(schema).expect("a schema serializes");
+            json.get("properties").is_some() || json.get("oneOf").is_some()
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    (components, objects)
+}
+
+/// `schema` with every object closed (`additionalProperties: false`) and every
+/// reference to one of `objects` pointed at its closed copy.
+fn closed(schema: &RefOr<Schema>, objects: &BTreeSet<String>) -> RefOr<Schema> {
+    fn close(value: &mut Value, objects: &BTreeSet<String>) {
+        let rename = |target: &mut Value| {
+            let Some(location) = target.as_str() else {
+                return;
+            };
+            if let Some(name) = location.strip_prefix(COMPONENTS) {
+                if objects.contains(name) {
+                    *target = Value::String(format!("{COMPONENTS}{}", strict_name(name)));
+                }
+            }
+        };
+        match value {
+            Value::Object(map) => {
+                if map.contains_key("properties") {
+                    map.insert("additionalProperties".into(), Value::Bool(false));
+                }
+                if let Some(target) = map.get_mut("$ref") {
+                    rename(target);
+                }
+                if let Some(mapping) = map
+                    .get_mut("discriminator")
+                    .and_then(|d| d.get_mut("mapping"))
+                    .and_then(Value::as_object_mut)
+                {
+                    mapping.values_mut().for_each(rename);
+                }
+                map.values_mut().for_each(|v| close(v, objects));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| close(v, objects)),
+            _ => {}
+        }
+    }
+    let mut json = serde_json::to_value(schema).expect("a schema serializes");
+    close(&mut json, objects);
+    serde_json::from_value(json).expect("a closed schema is a schema")
+}
+
+const COMPONENTS: &str = "#/components/schemas/";
+
+/// The closed form: the same schema under `…Strict` names, every object
+/// `additionalProperties: false`, as [`StrictTicketDoc`] reads it.
+impl PartialSchema for StrictTicketDoc {
+    fn schema() -> RefOr<Schema> {
+        let (_, objects) = open_components();
+        closed(&TicketDoc::schema(), &objects)
+    }
+}
+
+impl ToSchema for StrictTicketDoc {
+    fn name() -> Cow<'static, str> {
+        Cow::Owned(strict_name(&TicketDoc::name()))
+    }
+
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        let (components, objects) = open_components();
+        for (name, schema) in components {
+            if objects.contains(&name) {
+                schemas.push((strict_name(&name), closed(&schema, &objects)));
+            } else {
+                schemas.push((name, schema));
+            }
         }
     }
 }

@@ -10,6 +10,10 @@
 //!
 //! Every bound is inclusive. Text lengths count characters (Unicode scalar
 //! values), as JSON Schema's `maxLength` does.
+//!
+//! The derived schema repeats these numbers as literals, because utoipa's
+//! `#[schema(maximum = …)]` accepts only a literal; `tests/openapi.rs` holds
+//! every published bound to the one enforced here.
 
 use std::fmt;
 
@@ -181,6 +185,9 @@ impl TicketDoc {
     /// anything, but a request should be refused by name before it is stored.
     /// The `validator` feature implements `validator::Validate` over the same
     /// check; the `utoipa` feature publishes the same bounds.
+    ///
+    /// A list longer than its bound is one finding, at the list; its items are
+    /// not checked.
     pub fn limit_violations(&self) -> Vec<LimitViolation> {
         let mut check = Check::default();
         check.doc(self);
@@ -245,7 +252,13 @@ impl Check {
         max: u64,
         mut each: impl FnMut(&mut Self, &T),
     ) {
-        self.length(field, items.len() as u64, None, max);
+        // A list over its bound is refused as a whole: its items are not
+        // walked, so a hostile list costs nothing, and the `validator` shape
+        // (one entry per field) holds the one finding without losing any.
+        if items.len() as u64 > max {
+            self.length(field, items.len() as u64, None, max);
+            return;
+        }
         self.at(PathSegment::Field(field), |c| {
             for (i, item) in items.iter().enumerate() {
                 c.at(PathSegment::Index(i), |c| each(c, item));

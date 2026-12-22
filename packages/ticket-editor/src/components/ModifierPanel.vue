@@ -9,11 +9,13 @@ import { computed, ref } from 'vue'
 import ConditionEditor from './ConditionEditor.vue'
 import { useT } from '../i18n'
 import { FONT_OPTIONS } from '../lib/fonts'
-import { MARKER_NAMES } from '../types'
+import { MARKER_NAMES, NUMBER_FORMAT_DEFAULTS } from '../types'
 import type {
   Align,
   Condition,
   Element,
+  ElementBase,
+  ElementOf,
   NumberFormat,
   Rounding,
   Symbology,
@@ -65,7 +67,8 @@ function onReplaceFile(e: Event) {
   reader.onload = () => {
     if (typeof reader.result === 'string') {
       // Providing a file makes the image static (embedded bytes).
-      emit('update:element', withFields(target, { data: reader.result, from_variable: false }))
+      if (target.type === 'image')
+        emit('update:element', { ...target, data: reader.result, from_variable: false })
     }
   }
   reader.readAsDataURL(f)
@@ -96,14 +99,20 @@ const unavailable = computed(() => {
   return false
 })
 
-// The panel shows a kind's controls only for an element of that kind, so what
-// they patch are fields of the selected element's own kind.
-function withFields(e: Element, p: Partial<Element>): Element {
-  return { ...e, ...p } as Element
+function isKind<K extends Element['type']>(e: Element, kind: K): e is ElementOf<K> {
+  return e.type === kind
 }
-function patch(p: Partial<Element>) {
+// A field every element has.
+function patch(p: Partial<ElementBase>) {
   if (!el.value) return
-  emit('update:element', withFields(el.value, p))
+  emit('update:element', { ...el.value, ...p })
+}
+// A field of one kind: applied only when the selected element is of that kind,
+// and type-checked against that kind's fields.
+function patchKind<K extends Element['type']>(kind: K, p: Partial<Omit<ElementOf<K>, 'type'>>) {
+  const e = el.value
+  if (!e || !isKind(e, kind)) return
+  emit('update:element', { ...e, ...p })
 }
 function patchStyle(p: Partial<NonNullable<Element['style']>>) {
   if (!el.value) return
@@ -122,7 +131,7 @@ function fitWidth() {
   if (!e || e.type !== 'variable') return
   const scale = Math.max(1, e.style?.scale ?? 1) // guard a hand-authored scale of 0
   const len = Math.max(1, Math.floor(((props.contentCols ?? 1) - e.col) / scale))
-  patch({ length: len })
+  patchKind('variable', { length: len })
 }
 // Toggle a QR/barcode between a literal and a variable source. Turning ON resets
 // the value to a real variable, so a leftover literal isn't left dangling (and
@@ -130,18 +139,14 @@ function fitWidth() {
 function toggleFromVariable(on: boolean) {
   const e = el.value
   if (!e) return
-  const current = e.type === 'qr' || e.type === 'barcode' ? e.value : undefined
-  const value = on ? (props.allVars?.[0]?.path ?? '') : current
-  emit('update:element', withFields(e, { from_variable: on, value }))
+  if (e.type !== 'qr' && e.type !== 'barcode') return
+  const value = on ? (props.allVars?.[0]?.path ?? '') : e.value
+  emit('update:element', { ...e, from_variable: on, value })
 }
 // Turn a static image back into a dynamic one (bytes from a variable). The
 // reverse — file upload — happens in onReplaceFile.
 function makeDynamic() {
-  if (!el.value) return
-  emit(
-    'update:element',
-    withFields(el.value, { from_variable: true, data: props.allVars?.[0]?.path ?? '' }),
-  )
+  patchKind('image', { from_variable: true, data: props.allVars?.[0]?.path ?? '' })
 }
 
 const aligns: { v: Align; key: string }[] = [
@@ -169,17 +174,17 @@ function setFormat(mode: FormatMode) {
   if (!el.value) return
   if (mode === 'number') {
     const def: NumberFormat = { decimals: 2, rounding: 'half_up', thousands: true }
-    patch({ number: def, date_format: undefined })
+    patchKind('variable', { number: def, date_format: undefined })
   } else if (mode === 'date') {
-    patch({ date_format: 'DD/MM/YYYY', number: undefined })
+    patchKind('variable', { date_format: 'DD/MM/YYYY', number: undefined })
   } else {
-    patch({ number: undefined, date_format: undefined })
+    patchKind('variable', { number: undefined, date_format: undefined })
   }
 }
 function patchNumber(p: Partial<NumberFormat>) {
   const e = el.value
   if (e?.type !== 'variable' || !e.number) return
-  patch({ number: { ...e.number, ...p } })
+  patchKind('variable', { number: { ...e.number, ...p } })
 }
 // Only offer the formatting that matches the variable's declared type: numbers
 // as numbers, dates as dates. Text variables get no format control at all.
@@ -219,7 +224,7 @@ const markerIsPreset = computed(() =>
   (MARKER_NAMES as readonly string[]).includes(el.value?.type === 'marker' ? el.value.name : ''),
 )
 function setMarkerAction(v: string) {
-  patch({ name: v === '__custom' ? '' : v })
+  patchKind('marker', { name: v === '__custom' ? '' : v })
 }
 const datePresets = ['DD/MM/YYYY', 'YYYY-MM-DD', 'DD/MM/YYYY HH:mm', 'HH:mm:ss']
 
@@ -264,7 +269,7 @@ function toggleCondition(on: boolean) {
         <input
           class="te-input"
           :value="el.content"
-          @input="patch({ content: ($event.target as HTMLInputElement).value })"
+          @input="patchKind('text', { content: ($event.target as HTMLInputElement).value })"
         />
       </label>
 
@@ -278,7 +283,7 @@ function toggleCondition(on: boolean) {
             <select
               class="te-input"
               :value="el.data"
-              @change="patch({ data: ($event.target as HTMLSelectElement).value })"
+              @change="patchKind('image', { data: ($event.target as HTMLSelectElement).value })"
             >
               <option value="" disabled>{{ t('imagePickVar') }}</option>
               <option v-for="v in allVars ?? []" :key="v.path" :value="v.path">{{ v.path }}</option>
@@ -313,7 +318,11 @@ function toggleCondition(on: boolean) {
               min="1"
               max="200"
               :value="el.w"
-              @input="patch({ w: Math.max(1, +($event.target as HTMLInputElement).value || 1) })"
+              @input="
+                patchKind('image', {
+                  w: Math.max(1, +($event.target as HTMLInputElement).value || 1),
+                })
+              "
             />
           </label>
           <label class="te-half">
@@ -324,7 +333,11 @@ function toggleCondition(on: boolean) {
               min="1"
               max="200"
               :value="el.h"
-              @input="patch({ h: Math.max(1, +($event.target as HTMLInputElement).value || 1) })"
+              @input="
+                patchKind('image', {
+                  h: Math.max(1, +($event.target as HTMLInputElement).value || 1),
+                })
+              "
             />
           </label>
         </div>
@@ -336,7 +349,7 @@ function toggleCondition(on: boolean) {
               class="te-seg-btn"
               :class="{ active: el.mode?.kind !== 'dither' }"
               @click="
-                patch({
+                patchKind('image', {
                   mode: {
                     kind: 'threshold',
                     level: el.mode?.kind === 'threshold' ? el.mode.level : 128,
@@ -350,7 +363,7 @@ function toggleCondition(on: boolean) {
               type="button"
               class="te-seg-btn"
               :class="{ active: el.mode?.kind === 'dither' }"
-              @click="patch({ mode: { kind: 'dither' } })"
+              @click="patchKind('image', { mode: { kind: 'dither' } })"
             >
               {{ t('dither') }}
             </button>
@@ -368,7 +381,7 @@ function toggleCondition(on: boolean) {
             max="255"
             :value="el.mode?.kind === 'threshold' ? el.mode.level : 128"
             @input="
-              patch({
+              patchKind('image', {
                 mode: { kind: 'threshold', level: +($event.target as HTMLInputElement).value },
               })
             "
@@ -391,7 +404,7 @@ function toggleCondition(on: boolean) {
           <select
             class="te-input"
             :value="el.value"
-            @change="patch({ value: ($event.target as HTMLSelectElement).value })"
+            @change="patchKind('qr', { value: ($event.target as HTMLSelectElement).value })"
           >
             <option v-for="v in allVars ?? []" :key="v.path" :value="v.path">{{ v.path }}</option>
           </select>
@@ -401,7 +414,7 @@ function toggleCondition(on: boolean) {
           <input
             class="te-input"
             :value="el.value"
-            @input="patch({ value: ($event.target as HTMLInputElement).value })"
+            @input="patchKind('qr', { value: ($event.target as HTMLInputElement).value })"
           />
         </label>
         <label class="te-field">
@@ -412,7 +425,11 @@ function toggleCondition(on: boolean) {
             min="4"
             max="80"
             :value="el.size"
-            @input="patch({ size: Math.max(4, +($event.target as HTMLInputElement).value || 4) })"
+            @input="
+              patchKind('qr', {
+                size: Math.max(4, +($event.target as HTMLInputElement).value || 4),
+              })
+            "
           />
         </label>
       </template>
@@ -432,7 +449,7 @@ function toggleCondition(on: boolean) {
           <select
             class="te-input"
             :value="el.value"
-            @change="patch({ value: ($event.target as HTMLSelectElement).value })"
+            @change="patchKind('barcode', { value: ($event.target as HTMLSelectElement).value })"
           >
             <option v-for="v in allVars ?? []" :key="v.path" :value="v.path">{{ v.path }}</option>
           </select>
@@ -442,7 +459,7 @@ function toggleCondition(on: boolean) {
           <input
             class="te-input"
             :value="el.value"
-            @input="patch({ value: ($event.target as HTMLInputElement).value })"
+            @input="patchKind('barcode', { value: ($event.target as HTMLInputElement).value })"
           />
         </label>
         <label class="te-field">
@@ -450,7 +467,11 @@ function toggleCondition(on: boolean) {
           <select
             class="te-input"
             :value="el.symbology ?? 'code128'"
-            @change="patch({ symbology: ($event.target as HTMLSelectElement).value as Symbology })"
+            @change="
+              patchKind('barcode', {
+                symbology: ($event.target as HTMLSelectElement).value as Symbology,
+              })
+            "
           >
             <option value="code128">Code 128</option>
             <option value="code39">Code 39</option>
@@ -467,7 +488,9 @@ function toggleCondition(on: boolean) {
               max="200"
               :value="el.width"
               @input="
-                patch({ width: Math.max(6, +($event.target as HTMLInputElement).value || 6) })
+                patchKind('barcode', {
+                  width: Math.max(6, +($event.target as HTMLInputElement).value || 6),
+                })
               "
             />
           </label>
@@ -480,7 +503,9 @@ function toggleCondition(on: boolean) {
               max="40"
               :value="el.height"
               @input="
-                patch({ height: Math.max(1, +($event.target as HTMLInputElement).value || 1) })
+                patchKind('barcode', {
+                  height: Math.max(1, +($event.target as HTMLInputElement).value || 1),
+                })
               "
             />
           </label>
@@ -505,7 +530,7 @@ function toggleCondition(on: boolean) {
           <input
             class="te-input"
             :value="el.name"
-            @input="patch({ name: ($event.target as HTMLInputElement).value })"
+            @input="patchKind('marker', { name: ($event.target as HTMLInputElement).value })"
           />
         </label>
         <p class="te-marker-hint">{{ t('markerHint') }}</p>
@@ -527,7 +552,9 @@ function toggleCondition(on: boolean) {
               max="200"
               :value="el.length"
               @input="
-                patch({ length: Math.max(1, +($event.target as HTMLInputElement).value || 1) })
+                patchKind('variable', {
+                  length: Math.max(1, +($event.target as HTMLInputElement).value || 1),
+                })
               "
             />
           </label>
@@ -535,7 +562,7 @@ function toggleCondition(on: boolean) {
             <input
               type="checkbox"
               :checked="el.wrap"
-              @change="patch({ wrap: ($event.target as HTMLInputElement).checked })"
+              @change="patchKind('variable', { wrap: ($event.target as HTMLInputElement).checked })"
             />
             <span>{{ t('wrap') }}</span>
           </label>
@@ -550,7 +577,7 @@ function toggleCondition(on: boolean) {
             :title="t('maxLinesTip')"
             :value="el.max_lines ?? 0"
             @input="
-              patch({
+              patchKind('variable', {
                 max_lines: +($event.target as HTMLInputElement).value || undefined,
               })
             "
@@ -568,7 +595,7 @@ function toggleCondition(on: boolean) {
               type="button"
               class="te-seg-btn"
               :class="{ active: (el.align ?? 'left') === a.v }"
-              @click="patch({ align: a.v })"
+              @click="patchKind('variable', { align: a.v })"
             >
               {{ t(a.key) }}
             </button>
@@ -601,7 +628,7 @@ function toggleCondition(on: boolean) {
                 type="number"
                 min="0"
                 max="6"
-                :value="el.number.decimals"
+                :value="el.number.decimals ?? NUMBER_FORMAT_DEFAULTS.decimals"
                 @input="
                   patchNumber({
                     decimals: Math.max(
@@ -615,7 +642,7 @@ function toggleCondition(on: boolean) {
             <label class="te-half te-check">
               <input
                 type="checkbox"
-                :checked="el.number.thousands"
+                :checked="el.number.thousands ?? NUMBER_FORMAT_DEFAULTS.thousands"
                 @change="patchNumber({ thousands: ($event.target as HTMLInputElement).checked })"
               />
               <span>{{ t('thousands') }}</span>
@@ -625,7 +652,7 @@ function toggleCondition(on: boolean) {
             <span>{{ t('rounding') }}</span>
             <select
               class="te-input"
-              :value="el.number.rounding"
+              :value="el.number.rounding ?? NUMBER_FORMAT_DEFAULTS.rounding"
               @change="
                 patchNumber({ rounding: ($event.target as HTMLSelectElement).value as Rounding })
               "
@@ -641,7 +668,9 @@ function toggleCondition(on: boolean) {
             class="te-input"
             list="te-date-presets"
             :value="el.date_format"
-            @input="patch({ date_format: ($event.target as HTMLInputElement).value })"
+            @input="
+              patchKind('variable', { date_format: ($event.target as HTMLInputElement).value })
+            "
           />
           <datalist id="te-date-presets">
             <option v-for="p in datePresets" :key="p" :value="p" />

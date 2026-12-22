@@ -64,6 +64,13 @@ export interface NumberFormat {
   thousands?: boolean
 }
 
+/** What the renderer prints for a `NumberFormat` field that is absent. */
+export const NUMBER_FORMAT_DEFAULTS: Required<NumberFormat> = {
+  decimals: 2,
+  rounding: 'half_up',
+  thousands: false,
+}
+
 /** A literal piece of text. */
 export interface TextKind {
   type: 'text'

@@ -71,4 +71,4 @@ export type {
   ComputedResult,
   Symbology,
 } from './types'
-export { SCHEMA_VERSION } from './types'
+export { NUMBER_FORMAT_DEFAULTS, SCHEMA_VERSION } from './types'

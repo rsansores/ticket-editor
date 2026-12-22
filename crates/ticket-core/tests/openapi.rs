@@ -10,7 +10,7 @@
 #![cfg(feature = "utoipa")]
 
 use serde_json::{json, Value};
-use ticket_core::TicketDoc;
+use ticket_core::{StrictTicketDoc, TicketDoc};
 use utoipa::OpenApi;
 
 mod common;
@@ -405,38 +405,111 @@ fn every_published_bound_is_the_bound_enforced() {
     assert!(checked > 60, "only {checked} bounds were tried");
 }
 
-/// Every object schema, components and the objects inline in them.
-fn object_schemas<'s>(name: &str, schema: &'s Value, out: &mut Vec<(String, &'s Value)>) {
-    if schema.get("properties").is_some() {
-        out.push((name.to_string(), schema));
-    }
-    for (key, below) in schema.as_object().into_iter().flatten() {
-        if below.is_object() || below.is_array() {
-            for (i, item) in below
-                .as_array()
-                .map_or(vec![below], |a| a.iter().collect())
-                .into_iter()
-                .enumerate()
-            {
-                object_schemas(&format!("{name}.{key}[{i}]"), item, out);
+fn strip_closed(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("additionalProperties");
+            for v in map.values_mut() {
+                if let Some(text) = v.as_str() {
+                    if text.starts_with("#/components/schemas/") {
+                        *v = json!(text.trim_end_matches("Strict"));
+                    }
+                }
+                strip_closed(v);
             }
         }
+        Value::Array(items) => items.iter_mut().for_each(strip_closed),
+        _ => {}
     }
 }
 
+fn has_additional_properties(value: &Value) -> bool {
+    match value {
+        Value::Object(map) => {
+            map.contains_key("additionalProperties") || map.values().any(has_additional_properties)
+        }
+        Value::Array(items) => items.iter().any(has_additional_properties),
+        _ => false,
+    }
+}
+
+/// Every object in `value` is closed.
+fn all_closed(at: &str, value: &Value) {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("properties") {
+                assert_eq!(map.get("additionalProperties"), Some(&json!(false)), "{at}");
+            }
+            for (k, v) in map {
+                all_closed(&format!("{at}.{k}"), v);
+            }
+        }
+        Value::Array(items) => {
+            for (i, v) in items.iter().enumerate() {
+                all_closed(&format!("{at}[{i}]"), v);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A host's request body: the strict form as a field of a derived type.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct TicketSaveRequest {
+    /// The layout to store.
+    doc: StrictTicketDoc,
+}
+
+#[derive(OpenApi)]
+#[openapi(components(schemas(TicketDoc, TicketSaveRequest)))]
+struct BothForms;
+
 #[test]
-fn every_object_is_closed_exactly_when_unknown_fields_are_refused() {
-    let spec = spec();
-    let mut objects = Vec::new();
-    for (name, schema) in components(&spec) {
-        object_schemas(name, schema, &mut objects);
+fn the_plain_form_is_open_and_the_strict_form_is_the_same_schema_closed() {
+    let spec = serde_json::to_value(BothForms::openapi()).expect("serializes");
+    let components = components(&spec);
+    assert!(components.contains_key("TicketDocStrict"));
+    let mut closed = 0;
+    for (name, schema) in components {
+        if name == "TicketSaveRequest" {
+            assert_eq!(
+                schema["properties"]["doc"]["$ref"],
+                "#/components/schemas/TicketDocStrict"
+            );
+            continue;
+        }
+        let Some(open_name) = name.strip_suffix("Strict") else {
+            assert!(!has_additional_properties(schema), "{name} is open");
+            continue;
+        };
+        closed += 1;
+        all_closed(name, schema);
+        let mut stripped = schema.clone();
+        strip_closed(&mut stripped);
+        assert_eq!(&stripped, &components[open_name], "{name}");
     }
-    assert!(objects.len() >= 15, "only {} objects", objects.len());
-    for (name, schema) in objects {
-        assert_eq!(
-            schema.get("additionalProperties"),
-            cfg!(feature = "strict").then(|| json!(false)).as_ref(),
-            "{name}"
-        );
-    }
+    // The document, paper, region, condition, computed, style, number format,
+    // the element union and its six kinds, the image-mode union and its two.
+    assert_eq!(closed, 17);
+}
+
+#[test]
+fn the_strict_form_publishes_every_field_strict_reads() {
+    let spec = serde_json::to_value(BothForms::openapi()).expect("serializes");
+    let mut out = Vec::new();
+    properties(
+        &spec,
+        &json!({ "$ref": "#/components/schemas/TicketDocStrict" }),
+        &full_doc(),
+        &[],
+        &mut out,
+    );
+    let strict: Vec<String> = out.iter().map(|p| path_string(&p.path)).collect();
+    let open: Vec<String> = all_properties(&spec)
+        .iter()
+        .map(|p| path_string(&p.path))
+        .collect();
+    assert_eq!(strict, open);
+    serde_json::from_value::<StrictTicketDoc>(full_doc()).expect("strict reads them all");
 }

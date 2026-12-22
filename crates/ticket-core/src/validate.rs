@@ -13,6 +13,7 @@ use validator::{Validate, ValidationError, ValidationErrors, ValidationErrorsKin
 
 use crate::limits::{LimitViolation, PathSegment, Rule};
 use crate::schema::TicketDoc;
+use crate::strict::StrictTicketDoc;
 
 impl Validate for TicketDoc {
     fn validate(&self) -> Result<(), ValidationErrors> {
@@ -25,6 +26,12 @@ impl Validate for TicketDoc {
         } else {
             Err(errors)
         }
+    }
+}
+
+impl Validate for StrictTicketDoc {
+    fn validate(&self) -> Result<(), ValidationErrors> {
+        self.0.validate()
     }
 }
 

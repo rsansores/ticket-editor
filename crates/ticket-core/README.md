@@ -50,10 +50,12 @@ that width, so a real value can never overflow its slot and disturb the layout.
 | `bundled-fonts` | the default monospace fonts, embedded |
 | `utoipa` | `utoipa::ToSchema` for every document type: described, bounded, with discriminated unions |
 | `validator` | `validator::Validate` for `TicketDoc`, so a request can hold it with `#[validate(nested)]` |
-| `strict` | refuse a field the document does not have, at every level, and publish every schema object closed (`additionalProperties: false`) |
 
 The bounds the schema publishes live in `ticket_core::limits`, and
 `TicketDoc::limit_violations()` checks them without either feature.
+`StrictTicketDoc` reads a document refusing any field the format does not have
+(with `utoipa`, it publishes the closed schema, `TicketDocStrict`); plain
+`TicketDoc` reads past them, so a newer editor's document still loads.
 
 See the [full documentation and the Vue editor](https://github.com/rsansores/ticket-editor)
 for the document schema, loops/conditionals, and the embeddable UI.

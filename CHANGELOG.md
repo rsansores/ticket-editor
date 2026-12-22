@@ -20,18 +20,23 @@ the document and no mapping layer.
 - `ticket-core`, feature `validator`: `validator::Validate` for `TicketDoc`.
   Errors name the field (`elements[3].length`), with the code `range` or
   `length` and the `min` / `max` / `value` params.
-- `ticket-core`, feature `strict`: a field the document does not have is
-  refused at every level instead of ignored, and every object in the schema
-  is published with `additionalProperties: false`. Off by default, so a
-  reader of documents from a newer editor keeps loading them.
+- `ticket-core`: `StrictTicketDoc`, a document read refusing any field the
+  format does not have, at any depth, with the place named
+  (``at `elements[3].mode`: unknown field …``). It serializes as the document
+  and validates as it does; with `utoipa` it publishes the closed schema
+  (`TicketDocStrict`, …, every object `additionalProperties: false`). Plain
+  `TicketDoc` keeps reading past unknown fields.
 - `ticket-core`: `ticket_core::limits`, the bounds as constants, and
   `TicketDoc::limit_violations()`, which checks them without either feature.
   The bounds limit what is stored; they do not change how a document renders.
+  A list over its bound is one finding at the list; its items are not checked.
 - `ticket-printable`: `#[derive(Printable)]` on unit enums. Each variant prints
   through `Display`; the sample is the first variant or the one marked
   `#[printable(sample)]`.
 - `ticket-printable`, feature `chrono`: `to_value_in(&value, &zone)` renders
   every date leaf in a time zone, with the offset in force at each instant.
+- `@ticket-editor/vue`: `NUMBER_FORMAT_DEFAULTS` (what an absent number-format
+  field prints as; the properties panel shows it).
 - `@ticket-editor/vue`: `ElementBase`, `ElementOf<T>`, `FullTicketDoc`, and the
   element kind types (`ImageKind`, `QrKind`, `BarcodeKind`, `MarkerKind`,
   `ImageMode`) are exported.
