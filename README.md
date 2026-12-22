@@ -298,8 +298,9 @@ ticket-core = { version = "0.5", features = ["utoipa", "validator"] }
   `TicketDoc`, `TicketElement`, `TicketPaper`, … Each type and field is
   described, every string, number and list carries its bound, and the element
   and image-mode unions are `oneOf` with a discriminator mapping each tag to a
-  named alternative. Register `TicketDoc` as a request or response body and the
-  generated client gets the whole document.
+  named alternative. Register `TicketDoc` as a request body, and
+  `WrittenTicketDoc` as a response's (both [below](#one-type-per-direction)), and
+  the generated client gets the whole document.
 - **`validator`** — `TicketDoc` implements `validator::Validate`, so a request
   struct can hold it with `#[validate(nested)]`. Errors name the field
   (`doc.elements[3].length`) with the code `range` or `length` and the
@@ -321,11 +322,13 @@ the schema (`TicketDocStrict`, `TicketPaperStrict`, …, every object
 `additionalProperties: false`), so one API can carry both forms. The choice is
 made per field, never for the whole build.
 
+### One type per direction
+
 What a caller may leave out and what a caller always gets back differ too. Both
 of those types publish a field with a default as optional, and state the
-default. A response holds a **`FullTicketDoc`**: it serializes as the document,
-and publishes the written form of the schema (`TicketDocFull`,
-`TicketPaperFull`, …), where every field a document always writes is
+default. A response holds a **`WrittenTicketDoc`**: it serializes as the document,
+and publishes the written form of the schema (`TicketDocWritten`,
+`TicketPaperWritten`, …), where every field a document always writes is
 `required`. A client generated from it reads `doc.elements` or `doc.paper.min_rows`
 with no fallback, and can send the document back as it came.
 
@@ -338,7 +341,7 @@ struct SaveTemplate {
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 struct SavedTemplate {
-    doc: ticket_core::FullTicketDoc,
+    doc: ticket_core::WrittenTicketDoc,
 }
 ```
 

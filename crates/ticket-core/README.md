@@ -56,8 +56,8 @@ The bounds the schema publishes live in `ticket_core::limits`, and
 `StrictTicketDoc` reads a document refusing any field the format does not have
 (with `utoipa`, it publishes the closed schema, `TicketDocStrict`); plain
 `TicketDoc` reads past them, so a newer editor's document still loads.
-`FullTicketDoc` is the document in a response: it publishes every field that is
-always written as `required` (`TicketDocFull`).
+`WrittenTicketDoc` is the document in a response: it publishes every field that is
+always written as `required` (`TicketDocWritten`).
 
 See the [full documentation and the Vue editor](https://github.com/rsansores/ticket-editor)
 for the document schema, loops/conditionals, and the embeddable UI.

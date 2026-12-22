@@ -12,7 +12,7 @@
 #![cfg(feature = "utoipa")]
 
 use serde_json::{json, Value};
-use ticket_core::{FullTicketDoc, StrictTicketDoc, TicketDoc};
+use ticket_core::{StrictTicketDoc, TicketDoc, WrittenTicketDoc};
 use utoipa::OpenApi;
 
 mod common;
@@ -355,7 +355,7 @@ fn written_without(path: &[Seg]) -> Option<Option<Value>> {
         .expect("an object")
         .remove(key);
     let read: TicketDoc = serde_json::from_value(doc).ok()?;
-    let mut written = serde_json::to_value(FullTicketDoc(read)).expect("serializes");
+    let mut written = serde_json::to_value(WrittenTicketDoc(read)).expect("serializes");
     Some(get_mut(&mut written, parent).get(key).cloned())
 }
 
@@ -600,7 +600,7 @@ fn the_strict_form_publishes_every_field_strict_reads() {
 #[allow(dead_code)]
 struct TicketSavedResponse {
     /// The stored layout.
-    doc: FullTicketDoc,
+    doc: WrittenTicketDoc,
 }
 
 #[derive(OpenApi)]
@@ -612,10 +612,10 @@ fn all_forms() -> Value {
 }
 
 #[test]
-fn the_full_form_requires_exactly_what_is_always_written() {
+fn the_written_form_requires_exactly_what_is_always_written() {
     let spec = all_forms();
     let mut optional = std::collections::BTreeSet::new();
-    for property in properties_of(&spec, "TicketDocFull") {
+    for property in properties_of(&spec, "TicketDocWritten") {
         let at = path_string(&property.path);
         // Unreadable without it, or written with its default all the same.
         let always = !matches!(written_without(&property.path), Some(None));
@@ -651,8 +651,8 @@ fn the_full_form_requires_exactly_what_is_always_written() {
 }
 
 #[test]
-fn a_field_the_full_form_requires_says_nothing_of_leaving_it_out() {
-    for property in properties_of(&all_forms(), "TicketDocFull") {
+fn a_field_the_written_form_requires_says_nothing_of_leaving_it_out() {
+    for property in properties_of(&all_forms(), "TicketDocWritten") {
         if !property.required {
             continue;
         }
@@ -665,12 +665,12 @@ fn a_field_the_full_form_requires_says_nothing_of_leaving_it_out() {
 }
 
 #[test]
-fn the_full_form_is_the_same_schema_but_for_what_is_always_there() {
+fn the_written_form_is_the_same_schema_but_for_what_is_always_there() {
     let spec = all_forms();
     let components = components(&spec);
     assert_eq!(
         components["TicketSavedResponse"]["properties"]["doc"]["$ref"],
-        "#/components/schemas/TicketDocFull"
+        "#/components/schemas/TicketDocWritten"
     );
     // What the two forms are allowed to differ in.
     let comparable = |schema: &Value| {
@@ -681,27 +681,33 @@ fn the_full_form_is_the_same_schema_but_for_what_is_always_there() {
                 let property = property.1.as_object_mut().expect("a schema");
                 property.remove("default");
                 if let Some(Value::String(text)) = property.get_mut("description") {
-                    let kept = text.split("Omitted means").next().unwrap_or_default();
-                    *text = kept.trim_end().to_string();
+                    // Sentence by sentence, so one lost with it is a difference.
+                    *text = text
+                        .replace('\n', " ")
+                        .split(". ")
+                        .map(|sentence| sentence.trim_end_matches('.'))
+                        .filter(|sentence| !sentence.starts_with("Omitted means"))
+                        .collect::<Vec<_>>()
+                        .join(". ");
                 }
             }
         });
         schema
     };
-    let mut full = 0;
+    let mut written = 0;
     for (name, schema) in components {
-        let Some(open_name) = name.strip_suffix("Full") else {
+        let Some(open_name) = name.strip_suffix("Written") else {
             continue;
         };
-        full += 1;
+        written += 1;
         assert!(!has_additional_properties(schema), "{name} is open");
         let mut stripped = schema.clone();
-        strip_suffix(&mut stripped, "Full");
+        strip_suffix(&mut stripped, "Written");
         assert_eq!(
             comparable(&stripped),
             comparable(&components[open_name]),
             "{name}"
         );
     }
-    assert_eq!(full, 17, "as many as the strict form");
+    assert_eq!(written, 17, "as many as the strict form");
 }

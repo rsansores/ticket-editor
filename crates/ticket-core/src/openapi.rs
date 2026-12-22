@@ -18,7 +18,7 @@
 //! `TicketPaperStrict`, …) with `additionalProperties: false`, so an API can
 //! carry both forms in one document without their names colliding.
 //!
-//! [`FullTicketDoc`] publishes the written form the same way, under `…Full`
+//! [`WrittenTicketDoc`] publishes the written form the same way, under `…Written`
 //! names: every field a document always writes is `required`, and says nothing
 //! about being omitted.
 //!
@@ -38,7 +38,6 @@ use utoipa::openapi::schema::{
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::full::FullTicketDoc;
 use crate::limits::{
     BARCODE_HEIGHT, BARCODE_WIDTH, IMAGE_H, IMAGE_W, MAX_CODE_VALUE, MAX_COL, MAX_CONTENT,
     MAX_DATE_FORMAT, MAX_IMAGE_DATA, MAX_LINES, MAX_NAME, MAX_PATH, MAX_ROW, MAX_Y_OFFSET, QR_SIZE,
@@ -48,6 +47,7 @@ use crate::schema::{
     Align, Condition, Element, ImageMode, NumberFormat, Style, Symbology, TicketDoc,
 };
 use crate::strict::StrictTicketDoc;
+use crate::written::WrittenTicketDoc;
 
 /// A component reference that carries its own description.
 fn reference<T: ToSchema>(description: &str) -> RefOr<Schema> {
@@ -504,7 +504,7 @@ impl ToSchema for ImageMode {
     }
 }
 
-// ---- The derived forms: StrictTicketDoc, FullTicketDoc ----------------------
+// ---- The derived forms: StrictTicketDoc, WrittenTicketDoc ----------------------
 
 const COMPONENTS: &str = "#/components/schemas/";
 
@@ -522,9 +522,9 @@ const STRICT: Form = Form {
     edit: close,
 };
 
-/// `TicketPaper` → `TicketPaperFull`: every field always written is required.
-const FULL: Form = Form {
-    suffix: "Full",
+/// `TicketPaper` → `TicketPaperWritten`: every field always written is required.
+const WRITTEN: Form = Form {
+    suffix: "Written",
     edit: require_written,
 };
 
@@ -626,8 +626,7 @@ const LEFT_OUT_WHEN_UNSET: [&str; 6] = [
     "source",
 ];
 
-/// How a description starts its last sentence, the one that says what an
-/// absent field means.
+/// How a description starts the sentence that says what an absent field means.
 const OMITTED: &str = "Omitted means";
 
 /// Requires every field that is always written, and drops from it what only an
@@ -647,12 +646,24 @@ fn require_written(object: &mut Map<String, Value>) {
         };
         property.remove("default");
         if let Some(Value::String(description)) = property.get_mut("description") {
-            if let Some(at) = description.find(OMITTED) {
-                description.truncate(description[..at].trim_end().len());
-            }
+            *description = without_omitted(description);
         }
     }
     object.insert("required".into(), Value::Array(required));
+}
+
+/// `description` without its [`OMITTED`] sentence, wherever it stands.
+fn without_omitted(description: &str) -> String {
+    let Some((before, rest)) = description.split_once(OMITTED) else {
+        return description.to_string();
+    };
+    // A full stop ends the sentence only before a space: `0.5` holds one too.
+    let after = [". ", ".\n"]
+        .iter()
+        .filter_map(|end| rest.find(end))
+        .min()
+        .map_or("", |end| &rest[end + 2..]);
+    format!("{before}{after}").trim_end().to_string()
 }
 
 /// The closed form: the same schema under `…Strict` names, every object
@@ -673,20 +684,41 @@ impl ToSchema for StrictTicketDoc {
     }
 }
 
-/// The written form: the same schema under `…Full` names, every field that is
-/// always written `required`, as [`FullTicketDoc`] serializes.
-impl PartialSchema for FullTicketDoc {
+/// The written form: the same schema under `…Written` names, every field that is
+/// always written `required`, as [`WrittenTicketDoc`] serializes.
+impl PartialSchema for WrittenTicketDoc {
     fn schema() -> RefOr<Schema> {
-        FULL.document()
+        WRITTEN.document()
     }
 }
 
-impl ToSchema for FullTicketDoc {
+impl ToSchema for WrittenTicketDoc {
     fn name() -> Cow<'static, str> {
-        Cow::Owned(FULL.name(&TicketDoc::name()))
+        Cow::Owned(WRITTEN.name(&TicketDoc::name()))
     }
 
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
-        schemas.extend(FULL.components());
+        schemas.extend(WRITTEN.components());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_omitted;
+
+    #[test]
+    fn only_the_omitted_sentence_is_dropped() {
+        for (description, kept) in [
+            ("Bold. Omitted means false.", "Bold."),
+            ("Bold.\nOmitted means 0.5, on the grid.", "Bold."),
+            (
+                "Bold. Omitted means 0.5. Prints regular.",
+                "Bold. Prints regular.",
+            ),
+            ("Bold.\nOmitted means `a`.\nOne. Two.", "Bold.\nOne. Two."),
+            ("Bold.", "Bold."),
+        ] {
+            assert_eq!(without_omitted(description), kept);
+        }
     }
 }

@@ -39,7 +39,6 @@ mod escpos;
 mod expr;
 mod font;
 mod format;
-mod full;
 mod image;
 pub mod limits;
 #[cfg(feature = "normalize")]
@@ -52,11 +51,11 @@ mod schema;
 mod strict;
 #[cfg(feature = "validator")]
 mod validate;
+mod written;
 
 #[cfg(feature = "escpos")]
 pub use escpos::{png_to_escpos, render_escpos, CutMode, EscPosError, MarkerAt, PrinterProfile};
 pub use font::{FontFaces, Fonts, DEFAULT_FAMILY};
-pub use full::FullTicketDoc;
 #[cfg(feature = "normalize")]
 pub use normalize::{normalize_images, Error as NormalizeError, Stats as NormalizeStats};
 pub use render::{
@@ -69,6 +68,7 @@ pub use schema::{
     SCHEMA_VERSION,
 };
 pub use strict::StrictTicketDoc;
+pub use written::WrittenTicketDoc;
 
 /// Convenience: render straight from JSON strings (the shape the wasm/HTTP
 /// boundaries actually deal in). Returns PNG bytes. Uses only the built-in font

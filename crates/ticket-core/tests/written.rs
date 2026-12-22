@@ -1,7 +1,7 @@
 //! What a document writes, whatever it was read from.
 
 use serde_json::json;
-use ticket_core::{FullTicketDoc, StrictTicketDoc, TicketDoc};
+use ticket_core::{StrictTicketDoc, TicketDoc, WrittenTicketDoc};
 
 #[test]
 fn a_document_writes_its_defaults_out() {
@@ -37,7 +37,7 @@ fn every_form_writes_the_same_document() {
     let strict = StrictTicketDoc::from(doc);
 
     assert_eq!(serde_json::to_string(&strict).expect("serializes"), plain);
-    let full = FullTicketDoc::from(strict);
-    assert_eq!(serde_json::to_string(&full).expect("serializes"), plain);
+    let written = WrittenTicketDoc::from(strict);
+    assert_eq!(serde_json::to_string(&written).expect("serializes"), plain);
     serde_json::from_str::<StrictTicketDoc>(&plain).expect("what is written is read back");
 }

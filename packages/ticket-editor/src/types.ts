@@ -248,8 +248,8 @@ export interface TicketDoc {
 }
 
 /**
- * A `TicketDoc` with its defaults written out: what the editor holds, and what
- * it hands back through `update:modelValue` and `onSave`.
+ * A `TicketDoc` whose `version` and `elements` are always present: what the
+ * editor holds, and what it hands back through `update:modelValue` and `onSave`.
  */
 export interface FullTicketDoc extends TicketDoc {
   version: number

@@ -10,9 +10,9 @@ leaving a field out means.
 
 ### Added
 
-- `ticket-core`: `FullTicketDoc`, a document on its way out. It serializes as
+- `ticket-core`: `WrittenTicketDoc`, a document on its way out. It serializes as
   the document; with `utoipa` it publishes the written form of the schema
-  (`TicketDocFull`, `TicketPaperFull`, …), where every field a document always
+  (`TicketDocWritten`, `TicketPaperWritten`, …), where every field a document always
   writes is `required`. Only what is left out when unset stays optional:
   `font`, `condition`, a band's `source`, and a variable's `max_lines`,
   `number` and `date_format`. The types generated from it are assignable to
