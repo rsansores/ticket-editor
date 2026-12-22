@@ -51,6 +51,7 @@ mod schema;
 mod strict;
 #[cfg(feature = "validator")]
 mod validate;
+mod written;
 
 #[cfg(feature = "escpos")]
 pub use escpos::{png_to_escpos, render_escpos, CutMode, EscPosError, MarkerAt, PrinterProfile};
@@ -67,6 +68,7 @@ pub use schema::{
     SCHEMA_VERSION,
 };
 pub use strict::StrictTicketDoc;
+pub use written::WrittenTicketDoc;
 
 /// Convenience: render straight from JSON strings (the shape the wasm/HTTP
 /// boundaries actually deal in). Returns PNG bytes. Uses only the built-in font

@@ -3,6 +3,31 @@
 All four packages (`ticket-core`, `ticket-printable`, `ticket-printable-derive`,
 `@ticket-editor/vue`) share one version.
 
+## 0.5.1 — 2026-12-22
+
+A response can publish what a document always carries, and the schema says what
+leaving a field out means.
+
+### Added
+
+- `ticket-core`: `WrittenTicketDoc`, a document on its way out. It serializes as
+  the document; with `utoipa` it publishes the written form of the schema
+  (`TicketDocWritten`, `TicketPaperWritten`, …), where every field a document always
+  writes is `required`. Only what is left out when unset stays optional:
+  `font`, `condition`, a band's `source`, and a variable's `max_lines`,
+  `number` and `date_format`. The types generated from it are assignable to
+  the editor's and to those of `TicketDoc` and `StrictTicketDoc`.
+- `ticket-core`, feature `utoipa`: every default is in the schema of
+  `TicketDoc` and `StrictTicketDoc`, as `default`, or as a sentence
+  ("Omitted means `middle`.") where the field is a reference to another type.
+
+### Changed
+
+- `computed`, on the document and on a band, is always written, `[]` when there
+  is none, as `elements` and `regions` are. A document without it still reads.
+
+Nothing changes in how the editor looks or how a document renders.
+
 ## 0.5.0 — 2026-12-21
 
 A `TicketDoc` can travel through an API as itself: an OpenAPI schema, its

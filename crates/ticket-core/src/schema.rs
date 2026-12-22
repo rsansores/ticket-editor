@@ -24,27 +24,30 @@ pub const SCHEMA_VERSION: u32 = 2;
 pub struct TicketDoc {
     /// Schema version of this document.
     #[serde(default = "default_version")]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 2))]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(minimum = 1, maximum = 2, default = default_version)
+    )]
     pub version: u32,
     /// Paper / printable-area configuration.
     pub paper: Paper,
     /// Placed elements. Their order does not change the print (every position is
     /// absolute); it is only the stacking order an editor shows them in.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(max_items = 500))]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 500, default = json!([])))]
     pub elements: Vec<Element>,
     /// Row-bands with flow behaviour: loops (repeat per item) and/or conditions
     /// (collapse when false). An element belongs to the band whose rows contain
     /// it.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(max_items = 100))]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 100, default = json!([])))]
     pub regions: Vec<Region>,
     /// Calculated variables: named values derived from other variables (join,
     /// arithmetic, …). Evaluated once before rendering and exposed under the
     /// reserved `calc.` namespace, so a QR / variable / condition references them
     /// by path exactly like host-supplied data. Empty for documents that use none.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "utoipa", schema(max_items = 100))]
+    #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 100, default = json!([])))]
     pub computed: Vec<Computed>,
     /// Default monospace font family id for the whole ticket. An element's own
     /// `style.font` overrides it; absent means the built-in `"mono"`.
@@ -132,8 +135,8 @@ pub struct Region {
     /// gives every line its own amount column. On a band without a `source`
     /// they evaluate once when the band is shown. `row.*` never resolves
     /// outside its own band.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "utoipa", schema(max_items = 100))]
+    #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 100, default = json!([])))]
     pub computed: Vec<Computed>,
 }
 
@@ -162,7 +165,7 @@ pub struct Condition {
     /// Comparison operand (ignored by `is_set` / `is_empty`). Compared numerically
     /// when both sides parse as numbers, else as text.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(max_length = 200))]
+    #[cfg_attr(feature = "utoipa", schema(max_length = 200, default = ""))]
     pub value: String,
 }
 
@@ -215,38 +218,47 @@ pub struct Paper {
     pub width_chars: u32,
     /// Columns of unusable margin on the left (printers cannot ink the full width).
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64, default = 0))]
     pub margin_left_chars: u32,
     /// Columns of unusable margin on the right.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64, default = 0))]
     pub margin_right_chars: u32,
     /// Blank lines reserved at the top.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64, default = 0))]
     pub margin_top_lines: u32,
     /// Blank lines reserved at the bottom.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64, default = 0))]
     pub margin_bottom_lines: u32,
     /// Pixel width of a single character cell.
     #[serde(default = "default_cell_w")]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 128))]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(minimum = 1, maximum = 128, default = default_cell_w)
+    )]
     pub cell_width_px: u32,
     /// Pixel height of a single character cell (the line height).
     #[serde(default = "default_cell_h")]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 128))]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(minimum = 1, maximum = 128, default = default_cell_h)
+    )]
     pub cell_height_px: u32,
     /// Font size in pixels used to rasterize glyphs inside a cell.
     #[serde(default = "default_font_px")]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 1.0, maximum = 128.0))]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(minimum = 1.0, maximum = 128.0, default = default_font_px)
+    )]
     pub font_px: f32,
     /// Minimum number of content lines. The ticket is at least this tall, so
     /// trailing blank lines (e.g. space for a signature or a tear-off) are
     /// preserved even though no element occupies them. The real height is
     /// `max(min_rows, lowest element)`.
     #[serde(default)]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 1000))]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 1000, default = 0))]
     pub min_rows: u32,
 }
 
@@ -429,13 +441,17 @@ pub enum Symbology {
 pub struct NumberFormat {
     /// Number of decimal places to keep.
     #[serde(default = "default_decimals")]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 10))]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(minimum = 0, maximum = 10, default = default_decimals)
+    )]
     pub decimals: u8,
-    /// How the last kept digit is rounded.
+    /// How the last kept digit is rounded. Omitted means `half_up`.
     #[serde(default)]
     pub rounding: Rounding,
     /// Insert a thousands separator in the integer part.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(default = false))]
     pub thousands: bool,
 }
 
@@ -516,17 +532,23 @@ pub enum VAlign {
 pub struct Style {
     /// Render with the bold face.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(default = false))]
     pub bold: bool,
     /// Render with the italic (oblique) face.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(default = false))]
     pub italic: bool,
     /// Integer size magnification (1–4), the way thermal printers actually scale
     /// text. A char at scale `s` occupies `s` columns × `s` rows, so the grid
     /// stays exact at any size — no sub-cell fractions to cause overlap glitches.
     #[serde(default = "default_scale")]
-    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 4))]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(minimum = 1, maximum = 4, default = default_scale)
+    )]
     pub scale: u8,
     /// Vertical placement of the glyph within its cell block (matters at scale > 1).
+    /// Omitted means `middle`.
     #[serde(default)]
     pub valign: VAlign,
     /// Monospace font family id for this element (e.g. `"jetbrains-mono"`).
