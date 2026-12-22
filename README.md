@@ -131,7 +131,29 @@ async function persist(d: TicketDoc) {
 | `variableTypes` | `Record<string, 'text'\|'number'\|'date'>` | Authoritative variable types keyed by dotted path. Gates which formatting the editor offers (numbers as numbers, dates as dates). Anything omitted is inferred from the sample. |
 | `locale` | `string` | Force a UI language (`'en'`, `'es'`). If omitted, follows the host's `vue-i18n` locale. |
 | `messages` | `Messages` | Override or extend the built-in UI strings, keyed by locale. |
-| `on-save` | `(doc: TicketDoc) => void \| Promise<void>` | Called by the Save button. Persist the JSON wherever you want. |
+| `on-save` | `(doc: FullTicketDoc) => void \| Promise<void>` | Called by the Save button. Persist the JSON wherever you want. |
+
+### Typing the document
+
+`TicketDoc` is the shape you may pass in: `version` and `elements` can be
+left out. What the editor emits (through `v-model` and `on-save`) is a
+`FullTicketDoc`, with both always present. `Element` is a union discriminated
+by `type`, so narrowing on it gives the fields of that kind:
+
+```ts
+import type { Element, ElementOf } from '@ticket-editor/vue'
+
+function label(el: Element): string {
+  if (el.type === 'text') return el.content
+  if (el.type === 'variable') return el.path
+  return el.type
+}
+const qr: ElementOf<'qr'> = { id: 'q', row: 9, col: 0, type: 'qr', value: 'sale.url', from_variable: true, size: 8 }
+```
+
+These types match the OpenAPI schema `ticket-core` publishes with its `utoipa`
+feature, so a client generated from your API and the editor accept each
+other's documents without a mapping layer.
 
 ### Theming
 
@@ -226,7 +248,7 @@ bundled twice).
 
 ```toml
 # Cargo.toml
-ticket-core = "0.3"
+ticket-core = "0.5"
 ```
 
 ```rust
@@ -262,6 +284,41 @@ no panics on hostile input).
 > your printer's dot width (e.g. 384 dots for 58 mm, 576 for 80 mm) — then the
 > preview is 1:1 with the paper.
 
+## Serving the document over an API
+
+A backend that stores templates usually has to publish the document in its API
+contract, and that used to mean a hand-written mirror of every type plus a
+mapper both ways. `ticket-core` can carry `TicketDoc` itself:
+
+```toml
+ticket-core = { version = "0.5", features = ["utoipa", "validator"] }
+```
+
+- **`utoipa`** — every document type implements `utoipa::ToSchema`, named
+  `TicketDoc`, `TicketElement`, `TicketPaper`, … Each type and field is
+  described, every string, number and list carries its bound, and the element
+  and image-mode unions are `oneOf` with a discriminator mapping each tag to a
+  named alternative. Register `TicketDoc` as a request or response body and the
+  generated client gets the whole document.
+- **`validator`** — `TicketDoc` implements `validator::Validate`, so a request
+  struct can hold it with `#[validate(nested)]`. Errors name the field
+  (`doc.elements[3].length`) with the code `range` or `length` and the
+  `min` / `max` / `value` params.
+- **Without either feature**, `TicketDoc::limit_violations()` returns the same
+  findings as plain data, and `ticket_core::limits` holds the bounds as
+  constants. The bounds are the same ones the schema publishes; they keep a
+  stored document to a sane size and never change how a document renders.
+
+```rust
+#[derive(serde::Deserialize, utoipa::ToSchema, validator::Validate)]
+struct SaveTemplate {
+    #[validate(nested)]
+    doc: ticket_core::TicketDoc,
+}
+```
+
+Unknown fields are ignored on input, like every other `ticket-core` type.
+
 ## Features
 
 - Monospace grid; **char-length reservation** so values never overflow their slot.
@@ -289,7 +346,8 @@ configured in the drawer — no template language to learn:
 
 ```
 crates/ticket-core            # the renderer + schema (native + wasm), the crates.io package
-                              #   features: normalize (shrink for transport), escpos (print), bundled-fonts
+                              #   features: normalize (shrink for transport), escpos (print), bundled-fonts,
+                              #             utoipa (OpenAPI schema), validator (bounds as Validate)
 crates/ticket-wasm            # wasm-bindgen wrapper (build tool; produces the browser bundle)
 crates/ticket-printable       # derive an annotated model into the variables JSON (DB/framework-agnostic)
 crates/ticket-printable-derive# the #[derive(Printable)] proc-macro

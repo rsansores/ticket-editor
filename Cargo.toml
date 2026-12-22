@@ -30,6 +30,10 @@ barcoders = { version = "2", default-features = false }
 # yields that `png` cannot. PNG is decoded by ticket-core itself, so `image`'s
 # own PNG codec is deliberately not enabled — one decoder, one set of pixels.
 image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
+# Only for `ticket-core/utoipa` and `ticket-core/validator`: the OpenAPI schema
+# of a document and the `Validate` impl a host's request type nests.
+utoipa = { version = "5", default-features = false, features = ["macros"] }
+validator = { version = "0.20", default-features = false }
 
 # Optimize the wasm build for size (applies to the whole workspace release build,
 # which is what `build-wasm.sh` uses for the browser bundle).

@@ -46,9 +46,19 @@ jobs:
       # The optional features are off by default, so the default workspace run
       # above never compiles them. Gate them explicitly or they rot.
       - name: Clippy (optional features)
-        run: cargo clippy -p ticket-core --all-features --all-targets -- -D warnings
+        run: |
+          cargo clippy -p ticket-core --all-features --all-targets -- -D warnings
+          cargo clippy -p ticket-printable --all-features --all-targets -- -D warnings
       - name: Test (optional features)
-        run: cargo test -p ticket-core --all-features
+        run: |
+          cargo test -p ticket-core --all-features
+          cargo test -p ticket-printable --all-features
+      # Every public item is documented (`missing_docs`); a broken intra-doc
+      # link is a doc nobody can follow.
+      - name: Docs
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps --all-features -p ticket-core -p ticket-printable -p ticket-printable-derive
 
   web:
     name: Web (format, lint, type-check, knip)

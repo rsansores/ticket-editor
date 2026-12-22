@@ -65,7 +65,7 @@ function onReplaceFile(e: Event) {
   reader.onload = () => {
     if (typeof reader.result === 'string') {
       // Providing a file makes the image static (embedded bytes).
-      emit('update:element', { ...target, data: reader.result, from_variable: false })
+      emit('update:element', withFields(target, { data: reader.result, from_variable: false }))
     }
   }
   reader.readAsDataURL(f)
@@ -96,9 +96,14 @@ const unavailable = computed(() => {
   return false
 })
 
+// The panel shows a kind's controls only for an element of that kind, so what
+// they patch are fields of the selected element's own kind.
+function withFields(e: Element, p: Partial<Element>): Element {
+  return { ...e, ...p } as Element
+}
 function patch(p: Partial<Element>) {
   if (!el.value) return
-  emit('update:element', { ...el.value, ...p })
+  emit('update:element', withFields(el.value, p))
 }
 function patchStyle(p: Partial<NonNullable<Element['style']>>) {
   if (!el.value) return
@@ -123,15 +128,20 @@ function fitWidth() {
 // the value to a real variable, so a leftover literal isn't left dangling (and
 // flagged UNAVAILABLE) with the picker showing nothing.
 function toggleFromVariable(on: boolean) {
-  if (!el.value) return
-  const value = on ? (props.allVars?.[0]?.path ?? '') : el.value.value
-  emit('update:element', { ...el.value, from_variable: on, value })
+  const e = el.value
+  if (!e) return
+  const current = e.type === 'qr' || e.type === 'barcode' ? e.value : undefined
+  const value = on ? (props.allVars?.[0]?.path ?? '') : current
+  emit('update:element', withFields(e, { from_variable: on, value }))
 }
 // Turn a static image back into a dynamic one (bytes from a variable). The
 // reverse — file upload — happens in onReplaceFile.
 function makeDynamic() {
   if (!el.value) return
-  emit('update:element', { ...el.value, from_variable: true, data: props.allVars?.[0]?.path ?? '' })
+  emit(
+    'update:element',
+    withFields(el.value, { from_variable: true, data: props.allVars?.[0]?.path ?? '' }),
+  )
 }
 
 const aligns: { v: Align; key: string }[] = [
@@ -149,24 +159,27 @@ const sizes = [1, 2, 3, 4]
 // Format mode is derived from which formatting field is present.
 type FormatMode = 'text' | 'number' | 'date'
 const formatMode = computed<FormatMode>(() => {
-  if (el.value?.number) return 'number'
-  if (el.value?.date_format) return 'date'
+  const e = el.value
+  if (e?.type !== 'variable') return 'text'
+  if (e.number) return 'number'
+  if (e.date_format) return 'date'
   return 'text'
 })
 function setFormat(mode: FormatMode) {
   if (!el.value) return
   if (mode === 'number') {
     const def: NumberFormat = { decimals: 2, rounding: 'half_up', thousands: true }
-    emit('update:element', { ...el.value, number: def, date_format: undefined })
+    patch({ number: def, date_format: undefined })
   } else if (mode === 'date') {
-    emit('update:element', { ...el.value, date_format: 'DD/MM/YYYY', number: undefined })
+    patch({ date_format: 'DD/MM/YYYY', number: undefined })
   } else {
-    emit('update:element', { ...el.value, number: undefined, date_format: undefined })
+    patch({ number: undefined, date_format: undefined })
   }
 }
 function patchNumber(p: Partial<NumberFormat>) {
-  if (!el.value?.number) return
-  emit('update:element', { ...el.value, number: { ...el.value.number, ...p } })
+  const e = el.value
+  if (e?.type !== 'variable' || !e.number) return
+  patch({ number: { ...e.number, ...p } })
 }
 // Only offer the formatting that matches the variable's declared type: numbers
 // as numbers, dates as dates. Text variables get no format control at all.
@@ -203,7 +216,7 @@ const markerPresets = MARKER_NAMES.map((n) => ({
   key: `marker${n[0].toUpperCase()}${n.slice(1)}`,
 }))
 const markerIsPreset = computed(() =>
-  (MARKER_NAMES as readonly string[]).includes(el.value?.name ?? ''),
+  (MARKER_NAMES as readonly string[]).includes(el.value?.type === 'marker' ? el.value.name : ''),
 )
 function setMarkerAction(v: string) {
   patch({ name: v === '__custom' ? '' : v })

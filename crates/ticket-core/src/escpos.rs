@@ -51,7 +51,9 @@ const CUT_FEED_DOTS: u8 = 100;
 
 /// How this printer cuts, if it cuts at all.
 ///
-/// Defaults to [`CutMode::None`] on purpose — see the [module docs](self).
+/// Defaults to [`CutMode::None`] on purpose: a cut sent to a printer whose
+/// cutter is absent or disabled latches an error that stops it until it is
+/// power-cycled, and the printer answers no query that could tell you first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CutMode {
     /// Tear-bar printer, or a cutter that is absent/disabled. Never emit a cut.

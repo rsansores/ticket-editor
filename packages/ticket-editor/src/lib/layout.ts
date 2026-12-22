@@ -9,7 +9,7 @@
 // the actual value, so wrapped footprints take the resolved sample value as
 // input — the preview pane remains the exact source of truth.
 
-import type { Element, Paper, TicketDoc } from '../types'
+import type { Element, FullTicketDoc, Paper } from '../types'
 
 export interface Footprint {
   scale: number
@@ -111,7 +111,8 @@ export function footprint(el: Element, contentCols: number, value?: string): Foo
 
   // Static text: single line, no reserved width; may run into the overflow zone.
   // Count code points (not UTF-16 units) to match the Rust renderer's char count.
-  const bandChars = [...(el.content ?? '')].length || 1
+  const content = el.type === 'text' ? (el.content ?? '') : ''
+  const bandChars = [...content].length || 1
   return { scale, bandChars, lines: 1, cols: bandChars * scale, rows: scale }
 }
 
@@ -161,7 +162,7 @@ export function elementFootprint(el: Element, paper: Paper, value?: string): Foo
  * Content height in rows: the greater of the lowest element and the explicit
  * minimum (trailing whitespace) — exactly what the renderer produces.
  */
-export function contentRows(doc: TicketDoc, fpOf: (el: Element) => Footprint): number {
+export function contentRows(doc: FullTicketDoc, fpOf: (el: Element) => Footprint): number {
   const lowest = doc.elements.reduce((m, e) => Math.max(m, e.row + fpOf(e).rows), 0)
   return Math.max(lowest, doc.paper.min_rows ?? 0, 1)
 }

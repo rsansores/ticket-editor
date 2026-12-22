@@ -95,8 +95,11 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// Rewrite every static image in `doc` as a 1-bit PNG at its exact target pixel
-/// box. The document renders identically afterwards; see the [module
-/// docs](self) for why, and for what is left alone.
+/// box. The document renders identically afterwards, from far fewer bytes.
+/// An image resolved from a variable is left alone (its bytes are not in the
+/// document), and so is every image's `mode`, so keep the original document to
+/// re-tune a threshold later. An image that cannot be decoded is an [`Error`]
+/// naming the element.
 pub fn normalize_images(doc: &mut TicketDoc) -> Result<Stats, Error> {
     let cell_w = u64::from(doc.paper.cell_width_px.max(1));
     let cell_h = u64::from(doc.paper.cell_height_px.max(1));

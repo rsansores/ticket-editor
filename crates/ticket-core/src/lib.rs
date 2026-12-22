@@ -40,11 +40,16 @@ mod expr;
 mod font;
 mod format;
 mod image;
+pub mod limits;
 #[cfg(feature = "normalize")]
 mod normalize;
+#[cfg(feature = "utoipa")]
+mod openapi;
 mod qr;
 mod render;
 mod schema;
+#[cfg(feature = "validator")]
+mod validate;
 
 #[cfg(feature = "escpos")]
 pub use escpos::{png_to_escpos, render_escpos, CutMode, EscPosError, MarkerAt, PrinterProfile};
