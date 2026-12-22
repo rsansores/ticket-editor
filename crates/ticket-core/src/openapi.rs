@@ -18,6 +18,10 @@
 //! `TicketPaperStrict`, …) with `additionalProperties: false`, so an API can
 //! carry both forms in one document without their names colliding.
 //!
+//! [`FullTicketDoc`] publishes the written form the same way, under `…Full`
+//! names: every field a document always writes is `required`, and says nothing
+//! about being omitted.
+//!
 //! The bounds come from [`crate::limits`], the same constants the document is
 //! checked against, and `tests/openapi.rs` holds every alternative to the
 //! fields serde reads.
@@ -25,7 +29,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use utoipa::openapi::schema::RefBuilder;
 use utoipa::openapi::schema::{
@@ -34,6 +38,7 @@ use utoipa::openapi::schema::{
 use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
+use crate::full::FullTicketDoc;
 use crate::limits::{
     BARCODE_HEIGHT, BARCODE_WIDTH, IMAGE_H, IMAGE_W, MAX_CODE_VALUE, MAX_COL, MAX_CONTENT,
     MAX_DATE_FORMAT, MAX_IMAGE_DATA, MAX_LINES, MAX_NAME, MAX_PATH, MAX_ROW, MAX_Y_OFFSET, QR_SIZE,
@@ -182,6 +187,7 @@ fn element_fields() -> Vec<(&'static str, RefOr<Schema>, bool)> {
                 ))
                 .minimum(Some(-MAX_Y_OFFSET))
                 .maximum(Some(MAX_Y_OFFSET))
+                .default(Some(0.0.into()))
                 .into(),
             false,
         ),
@@ -498,15 +504,98 @@ impl ToSchema for ImageMode {
     }
 }
 
-// ---- StrictTicketDoc --------------------------------------------------------
+// ---- The derived forms: StrictTicketDoc, FullTicketDoc ----------------------
 
-/// The closed copy of a component: `TicketPaper` → `TicketPaperStrict`.
-fn strict_name(name: &str) -> String {
-    format!("{name}Strict")
+const COMPONENTS: &str = "#/components/schemas/";
+
+/// A copy of the document's schema that differs in its objects: each object
+/// (and each union of objects) is a component of its own, named as the plain
+/// one plus `suffix`, with `edit` applied to it.
+struct Form {
+    suffix: &'static str,
+    edit: fn(&mut Map<String, Value>),
+}
+
+/// `TicketPaper` → `TicketPaperStrict`: no field but the published ones.
+const STRICT: Form = Form {
+    suffix: "Strict",
+    edit: close,
+};
+
+/// `TicketPaper` → `TicketPaperFull`: every field always written is required.
+const FULL: Form = Form {
+    suffix: "Full",
+    edit: require_written,
+};
+
+impl Form {
+    fn name(&self, name: &str) -> String {
+        format!("{name}{}", self.suffix)
+    }
+
+    /// The document itself in this form.
+    fn document(&self) -> RefOr<Schema> {
+        let (_, objects) = open_components();
+        self.of(&TicketDoc::schema(), &objects)
+    }
+
+    /// Every component of the document, its objects in this form.
+    fn components(&self) -> Vec<(String, RefOr<Schema>)> {
+        let (components, objects) = open_components();
+        components
+            .into_iter()
+            .map(|(name, schema)| {
+                if objects.contains(&name) {
+                    (self.name(&name), self.of(&schema, &objects))
+                } else {
+                    (name, schema)
+                }
+            })
+            .collect()
+    }
+
+    /// `schema` with every object edited and every reference to one of
+    /// `objects` pointed at its copy in this form.
+    fn of(&self, schema: &RefOr<Schema>, objects: &BTreeSet<String>) -> RefOr<Schema> {
+        let mut json = serde_json::to_value(schema).expect("a schema serializes");
+        self.rewrite(&mut json, objects);
+        serde_json::from_value(json).expect("an edited schema is a schema")
+    }
+
+    fn rewrite(&self, value: &mut Value, objects: &BTreeSet<String>) {
+        let rename = |target: &mut Value| {
+            let Some(name) = target.as_str().and_then(|t| t.strip_prefix(COMPONENTS)) else {
+                return;
+            };
+            if objects.contains(name) {
+                *target = Value::String(format!("{COMPONENTS}{}", self.name(name)));
+            }
+        };
+        match value {
+            Value::Object(map) => {
+                if map.contains_key("properties") {
+                    (self.edit)(map);
+                }
+                if let Some(target) = map.get_mut("$ref") {
+                    rename(target);
+                }
+                if let Some(mapping) = map
+                    .get_mut("discriminator")
+                    .and_then(|d| d.get_mut("mapping"))
+                    .and_then(Value::as_object_mut)
+                {
+                    mapping.values_mut().for_each(rename);
+                }
+                map.values_mut().for_each(|v| self.rewrite(v, objects));
+            }
+            Value::Array(items) => items.iter_mut().for_each(|v| self.rewrite(v, objects)),
+            _ => {}
+        }
+    }
 }
 
 /// The components `TicketDoc` publishes, and the names of those that are
-/// objects or unions of objects — the ones a closed form differs in.
+/// objects or unions of objects — the ones a derived form differs in.
 fn open_components() -> (Vec<(String, RefOr<Schema>)>, BTreeSet<String>) {
     let mut components = vec![(TicketDoc::name().into_owned(), TicketDoc::schema())];
     TicketDoc::schemas(&mut components);
@@ -521,70 +610,83 @@ fn open_components() -> (Vec<(String, RefOr<Schema>)>, BTreeSet<String>) {
     (components, objects)
 }
 
-/// `schema` with every object closed (`additionalProperties: false`) and every
-/// reference to one of `objects` pointed at its closed copy.
-fn closed(schema: &RefOr<Schema>, objects: &BTreeSet<String>) -> RefOr<Schema> {
-    fn close(value: &mut Value, objects: &BTreeSet<String>) {
-        let rename = |target: &mut Value| {
-            let Some(location) = target.as_str() else {
-                return;
-            };
-            if let Some(name) = location.strip_prefix(COMPONENTS) {
-                if objects.contains(name) {
-                    *target = Value::String(format!("{COMPONENTS}{}", strict_name(name)));
-                }
-            }
-        };
-        match value {
-            Value::Object(map) => {
-                if map.contains_key("properties") {
-                    map.insert("additionalProperties".into(), Value::Bool(false));
-                }
-                if let Some(target) = map.get_mut("$ref") {
-                    rename(target);
-                }
-                if let Some(mapping) = map
-                    .get_mut("discriminator")
-                    .and_then(|d| d.get_mut("mapping"))
-                    .and_then(Value::as_object_mut)
-                {
-                    mapping.values_mut().for_each(rename);
-                }
-                map.values_mut().for_each(|v| close(v, objects));
-            }
-            Value::Array(items) => items.iter_mut().for_each(|v| close(v, objects)),
-            _ => {}
-        }
-    }
-    let mut json = serde_json::to_value(schema).expect("a schema serializes");
-    close(&mut json, objects);
-    serde_json::from_value(json).expect("a closed schema is a schema")
+fn close(object: &mut Map<String, Value>) {
+    object.insert("additionalProperties".into(), Value::Bool(false));
 }
 
-const COMPONENTS: &str = "#/components/schemas/";
+/// The fields a written document leaves out when they are unset. Every other
+/// field is always written. `tests/openapi.rs` holds the list to what serde
+/// writes.
+const LEFT_OUT_WHEN_UNSET: [&str; 6] = [
+    "condition",
+    "date_format",
+    "font",
+    "max_lines",
+    "number",
+    "source",
+];
+
+/// How a description starts its last sentence, the one that says what an
+/// absent field means.
+const OMITTED: &str = "Omitted means";
+
+/// Requires every field that is always written, and drops from it what only an
+/// absent field needs: its default, and the sentence that says it in words.
+fn require_written(object: &mut Map<String, Value>) {
+    let Some(properties) = object.get_mut("properties").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let mut required = Vec::new();
+    for (name, property) in properties {
+        if LEFT_OUT_WHEN_UNSET.contains(&name.as_str()) {
+            continue;
+        }
+        required.push(Value::String(name.clone()));
+        let Some(property) = property.as_object_mut() else {
+            continue;
+        };
+        property.remove("default");
+        if let Some(Value::String(description)) = property.get_mut("description") {
+            if let Some(at) = description.find(OMITTED) {
+                description.truncate(description[..at].trim_end().len());
+            }
+        }
+    }
+    object.insert("required".into(), Value::Array(required));
+}
 
 /// The closed form: the same schema under `…Strict` names, every object
 /// `additionalProperties: false`, as [`StrictTicketDoc`] reads it.
 impl PartialSchema for StrictTicketDoc {
     fn schema() -> RefOr<Schema> {
-        let (_, objects) = open_components();
-        closed(&TicketDoc::schema(), &objects)
+        STRICT.document()
     }
 }
 
 impl ToSchema for StrictTicketDoc {
     fn name() -> Cow<'static, str> {
-        Cow::Owned(strict_name(&TicketDoc::name()))
+        Cow::Owned(STRICT.name(&TicketDoc::name()))
     }
 
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
-        let (components, objects) = open_components();
-        for (name, schema) in components {
-            if objects.contains(&name) {
-                schemas.push((strict_name(&name), closed(&schema, &objects)));
-            } else {
-                schemas.push((name, schema));
-            }
-        }
+        schemas.extend(STRICT.components());
+    }
+}
+
+/// The written form: the same schema under `…Full` names, every field that is
+/// always written `required`, as [`FullTicketDoc`] serializes.
+impl PartialSchema for FullTicketDoc {
+    fn schema() -> RefOr<Schema> {
+        FULL.document()
+    }
+}
+
+impl ToSchema for FullTicketDoc {
+    fn name() -> Cow<'static, str> {
+        Cow::Owned(FULL.name(&TicketDoc::name()))
+    }
+
+    fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
+        schemas.extend(FULL.components());
     }
 }

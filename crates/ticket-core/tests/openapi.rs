@@ -6,11 +6,13 @@
 //! together with a document that sets every field, and every claim is tried:
 //! a field the schema requires is one serde refuses to do without, one it calls
 //! optional is one serde accepts absent, and every bound it publishes is the
-//! bound `TicketDoc::limit_violations` enforces, at the same path.
+//! bound `TicketDoc::limit_violations` enforces, at the same path. A default it
+//! states is the one serde applies, and a field the written form requires is one
+//! the document always writes.
 #![cfg(feature = "utoipa")]
 
 use serde_json::{json, Value};
-use ticket_core::{StrictTicketDoc, TicketDoc};
+use ticket_core::{FullTicketDoc, StrictTicketDoc, TicketDoc};
 use utoipa::OpenApi;
 
 mod common;
@@ -62,6 +64,10 @@ fn get_mut<'v>(value: &'v mut Value, path: &[Seg]) -> &'v mut Value {
 /// A property the schema publishes, where the full document holds it.
 struct Property {
     path: Vec<Seg>,
+    /// What the object declares: a reference, with its own description, when
+    /// the property is another component.
+    declared: Value,
+    /// The schema itself, any reference followed.
     schema: Value,
     required: bool,
 }
@@ -114,6 +120,7 @@ fn properties(spec: &Value, schema: &Value, value: &Value, path: &[Seg], out: &m
             .unwrap_or_else(|| panic!("the full document sets {}", path_string(&below)));
         out.push(Property {
             path: below.clone(),
+            declared: property.clone(),
             schema: resolve(spec, property).clone(),
             required: required.contains(&name.as_str()),
         });
@@ -122,10 +129,14 @@ fn properties(spec: &Value, schema: &Value, value: &Value, path: &[Seg], out: &m
 }
 
 fn all_properties(spec: &Value) -> Vec<Property> {
+    properties_of(spec, "TicketDoc")
+}
+
+fn properties_of(spec: &Value, document: &str) -> Vec<Property> {
     let mut out = Vec::new();
     properties(
         spec,
-        &json!({ "$ref": "#/components/schemas/TicketDoc" }),
+        &json!({ "$ref": format!("#/components/schemas/{document}") }),
         &full_doc(),
         &[],
         &mut out,
@@ -331,6 +342,59 @@ fn required_is_what_serde_cannot_do_without() {
     }
 }
 
+/// The full document without the property at `path`, read and written back:
+/// `None` when it cannot be read, else the document and what it holds there.
+fn written_without(path: &[Seg]) -> Option<Option<Value>> {
+    let (parent, last) = path.split_at(path.len() - 1);
+    let Seg::Key(key) = &last[0] else {
+        unreachable!("a property ends in its name")
+    };
+    let mut doc = full_doc();
+    get_mut(&mut doc, parent)
+        .as_object_mut()
+        .expect("an object")
+        .remove(key);
+    let read: TicketDoc = serde_json::from_value(doc).ok()?;
+    let mut written = serde_json::to_value(FullTicketDoc(read)).expect("serializes");
+    Some(get_mut(&mut written, parent).get(key).cloned())
+}
+
+#[test]
+fn every_default_is_stated_and_is_the_one_applied() {
+    let (mut values, mut sentences) = (0, 0);
+    for property in all_properties(&spec()) {
+        let at = path_string(&property.path);
+        // Required, or left out when unset: there is no default to state.
+        let Some(Some(applied)) = written_without(&property.path) else {
+            assert_eq!(property.declared.get("default"), None, "{at}");
+            continue;
+        };
+        if property.declared.get("$ref").is_none() {
+            assert_eq!(property.declared.get("default"), Some(&applied), "{at}");
+            values += 1;
+            continue;
+        }
+        // A reference holds no `default`, so its description says it.
+        let description = property.declared["description"].as_str().expect(&at);
+        let (_, meaning) = description
+            .split_once("Omitted means")
+            .unwrap_or_else(|| panic!("{at} does not say what omitting it means"));
+        match &applied {
+            Value::String(value) => {
+                assert!(meaning.contains(&format!("`{value}`")), "{at}: {meaning}")
+            }
+            Value::Object(value) if value.contains_key("kind") => {
+                assert_eq!(applied, json!({ "kind": "threshold", "level": 128 }));
+                assert!(meaning.contains("threshold at level 128"), "{at}");
+            }
+            _ => assert!(meaning.contains("the plain style"), "{at}: {meaning}"),
+        }
+        sentences += 1;
+    }
+    assert!(values > 40, "only {values} defaults were tried");
+    assert!(sentences > 15, "only {sentences} sentences were tried");
+}
+
 #[test]
 fn every_published_bound_is_the_bound_enforced() {
     let mut checked = 0;
@@ -405,20 +469,34 @@ fn every_published_bound_is_the_bound_enforced() {
     assert!(checked > 60, "only {checked} bounds were tried");
 }
 
-fn strip_closed(value: &mut Value) {
+/// `value` with every reference to a `suffix` component pointed at the plain one.
+fn strip_suffix(value: &mut Value, suffix: &str) {
     match value {
         Value::Object(map) => {
-            map.remove("additionalProperties");
             for v in map.values_mut() {
                 if let Some(text) = v.as_str() {
                     if text.starts_with("#/components/schemas/") {
-                        *v = json!(text.trim_end_matches("Strict"));
+                        *v = json!(text.trim_end_matches(suffix));
                     }
                 }
-                strip_closed(v);
+                strip_suffix(v, suffix);
             }
         }
-        Value::Array(items) => items.iter_mut().for_each(strip_closed),
+        Value::Array(items) => items.iter_mut().for_each(|v| strip_suffix(v, suffix)),
+        _ => {}
+    }
+}
+
+/// `value` with `edit` applied to every object schema in it.
+fn edit_objects(value: &mut Value, edit: &dyn Fn(&mut serde_json::Map<String, Value>)) {
+    match value {
+        Value::Object(map) => {
+            if map.contains_key("properties") {
+                edit(map);
+            }
+            map.values_mut().for_each(|v| edit_objects(v, edit));
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| edit_objects(v, edit)),
         _ => {}
     }
 }
@@ -486,7 +564,10 @@ fn the_plain_form_is_open_and_the_strict_form_is_the_same_schema_closed() {
         closed += 1;
         all_closed(name, schema);
         let mut stripped = schema.clone();
-        strip_closed(&mut stripped);
+        strip_suffix(&mut stripped, "Strict");
+        edit_objects(&mut stripped, &|object| {
+            object.remove("additionalProperties");
+        });
         assert_eq!(&stripped, &components[open_name], "{name}");
     }
     // The document, paper, region, condition, computed, style, number format,
@@ -512,4 +593,115 @@ fn the_strict_form_publishes_every_field_strict_reads() {
         .collect();
     assert_eq!(strict, open);
     serde_json::from_value::<StrictTicketDoc>(full_doc()).expect("strict reads them all");
+}
+
+/// A host's response body beside its request: the two contracts in one spec.
+#[derive(utoipa::ToSchema)]
+#[allow(dead_code)]
+struct TicketSavedResponse {
+    /// The stored layout.
+    doc: FullTicketDoc,
+}
+
+#[derive(OpenApi)]
+#[openapi(components(schemas(TicketDoc, TicketSaveRequest, TicketSavedResponse)))]
+struct AllForms;
+
+fn all_forms() -> Value {
+    serde_json::to_value(AllForms::openapi()).expect("serializes")
+}
+
+#[test]
+fn the_full_form_requires_exactly_what_is_always_written() {
+    let spec = all_forms();
+    let mut optional = std::collections::BTreeSet::new();
+    for property in properties_of(&spec, "TicketDocFull") {
+        let at = path_string(&property.path);
+        // Unreadable without it, or written with its default all the same.
+        let always = !matches!(written_without(&property.path), Some(None));
+        assert_eq!(
+            property.required,
+            always,
+            "{at}: published {} but it is {} written",
+            if property.required {
+                "required"
+            } else {
+                "optional"
+            },
+            if always { "always" } else { "not always" },
+        );
+        if !property.required {
+            let Some(Seg::Key(name)) = property.path.last() else {
+                unreachable!("a property ends in its name")
+            };
+            optional.insert(name.clone());
+        }
+    }
+    assert_eq!(
+        optional.iter().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "condition",
+            "date_format",
+            "font",
+            "max_lines",
+            "number",
+            "source"
+        ]
+    );
+}
+
+#[test]
+fn a_field_the_full_form_requires_says_nothing_of_leaving_it_out() {
+    for property in properties_of(&all_forms(), "TicketDocFull") {
+        if !property.required {
+            continue;
+        }
+        let at = path_string(&property.path);
+        assert_eq!(property.declared.get("default"), None, "{at}");
+        let description = property.declared["description"].as_str().expect(&at);
+        assert!(!description.contains("Omitted"), "{at}: {description}");
+        assert!(description.ends_with('.'), "{at}: {description}");
+    }
+}
+
+#[test]
+fn the_full_form_is_the_same_schema_but_for_what_is_always_there() {
+    let spec = all_forms();
+    let components = components(&spec);
+    assert_eq!(
+        components["TicketSavedResponse"]["properties"]["doc"]["$ref"],
+        "#/components/schemas/TicketDocFull"
+    );
+    // What the two forms are allowed to differ in.
+    let comparable = |schema: &Value| {
+        let mut schema = schema.clone();
+        edit_objects(&mut schema, &|object| {
+            object.remove("required");
+            for property in object["properties"].as_object_mut().expect("an object") {
+                let property = property.1.as_object_mut().expect("a schema");
+                property.remove("default");
+                if let Some(Value::String(text)) = property.get_mut("description") {
+                    let kept = text.split("Omitted means").next().unwrap_or_default();
+                    *text = kept.trim_end().to_string();
+                }
+            }
+        });
+        schema
+    };
+    let mut full = 0;
+    for (name, schema) in components {
+        let Some(open_name) = name.strip_suffix("Full") else {
+            continue;
+        };
+        full += 1;
+        assert!(!has_additional_properties(schema), "{name} is open");
+        let mut stripped = schema.clone();
+        strip_suffix(&mut stripped, "Full");
+        assert_eq!(
+            comparable(&stripped),
+            comparable(&components[open_name]),
+            "{name}"
+        );
+    }
+    assert_eq!(full, 17, "as many as the strict form");
 }

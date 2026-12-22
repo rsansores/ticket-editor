@@ -321,11 +321,24 @@ the schema (`TicketDocStrict`, `TicketPaperStrict`, …, every object
 `additionalProperties: false`), so one API can carry both forms. The choice is
 made per field, never for the whole build.
 
+What a caller may leave out and what a caller always gets back differ too. Both
+of those types publish a field with a default as optional, and state the
+default. A response holds a **`FullTicketDoc`**: it serializes as the document,
+and publishes the written form of the schema (`TicketDocFull`,
+`TicketPaperFull`, …), where every field a document always writes is
+`required`. A client generated from it reads `doc.elements` or `doc.paper.min_rows`
+with no fallback, and can send the document back as it came.
+
 ```rust
 #[derive(serde::Deserialize, utoipa::ToSchema, validator::Validate)]
 struct SaveTemplate {
     #[validate(nested)]
     doc: ticket_core::StrictTicketDoc,
+}
+
+#[derive(serde::Serialize, utoipa::ToSchema)]
+struct SavedTemplate {
+    doc: ticket_core::FullTicketDoc,
 }
 ```
 

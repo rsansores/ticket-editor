@@ -39,6 +39,7 @@ mod escpos;
 mod expr;
 mod font;
 mod format;
+mod full;
 mod image;
 pub mod limits;
 #[cfg(feature = "normalize")]
@@ -55,6 +56,7 @@ mod validate;
 #[cfg(feature = "escpos")]
 pub use escpos::{png_to_escpos, render_escpos, CutMode, EscPosError, MarkerAt, PrinterProfile};
 pub use font::{FontFaces, Fonts, DEFAULT_FAMILY};
+pub use full::FullTicketDoc;
 #[cfg(feature = "normalize")]
 pub use normalize::{normalize_images, Error as NormalizeError, Stats as NormalizeStats};
 pub use render::{
