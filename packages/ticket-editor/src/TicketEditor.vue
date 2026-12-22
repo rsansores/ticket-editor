@@ -26,7 +26,7 @@ import TicketEditorInspector from './parts/TicketEditorInspector.vue'
 import TicketEditorDialogs from './parts/TicketEditorDialogs.vue'
 import BottomSheet from './components/BottomSheet.vue'
 import type { Messages } from './i18n'
-import type { TicketDoc, VariableType } from './types'
+import type { FullTicketDoc, TicketDoc, VariableType } from './types'
 
 const props = defineProps<{
   modelValue?: TicketDoc
@@ -42,9 +42,9 @@ const props = defineProps<{
   locale?: string
   /** Override / extend built-in UI strings, keyed by locale. */
   messages?: Messages
-  onSave?: (doc: TicketDoc) => void | Promise<void>
+  onSave?: (doc: FullTicketDoc) => void | Promise<void>
 }>()
-const emit = defineEmits<{ 'update:modelValue': [doc: TicketDoc] }>()
+const emit = defineEmits<{ 'update:modelValue': [doc: FullTicketDoc] }>()
 
 const { t, selected, selectedBand, selectElement, selectBand, onSelect, addTarget } =
   useTicketEditor({

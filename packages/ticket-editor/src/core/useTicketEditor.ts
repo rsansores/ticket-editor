@@ -29,11 +29,12 @@ import {
 import { ticketPdf } from '../lib/pdf'
 import { DOTS_PER_MM, PAPER_PRESETS, presetForDotWidth, STANDARD_DOT_WIDTHS } from '../lib/paper'
 import { provideEditorI18n, type Messages } from '../i18n'
-import { RESERVED_ROW_NAMES, SCHEMA_VERSION } from '../types'
+import { NUMBER_FORMAT_DEFAULTS, RESERVED_ROW_NAMES, SCHEMA_VERSION } from '../types'
 import type {
   Computed,
   ComputedResult,
   Element,
+  FullTicketDoc,
   NumberFormat,
   Region,
   TicketDoc,
@@ -61,9 +62,9 @@ export interface TicketEditorOptions {
   /** Override / extend built-in UI strings, keyed by locale. */
   messages?: MaybeRefOrGetter<Messages | undefined>
   /** Called with a fresh snapshot after every edit (the v-model write-back). */
-  onUpdate?: (doc: TicketDoc) => void
+  onUpdate?: (doc: FullTicketDoc) => void
   /** Called by `save()`. When absent, `canSave` is false. */
-  onSave?: (doc: TicketDoc) => void | Promise<void>
+  onSave?: (doc: FullTicketDoc) => void | Promise<void>
   /** Overrides whether `save()` is offered. Defaults to `!!onSave`. */
   canSave?: MaybeRefOrGetter<boolean>
 }
@@ -74,7 +75,7 @@ export interface TicketEditorOptions {
  */
 export type EditorSelection = { kind: 'element' | 'band'; id: string } | { kind: 'ticket' }
 
-function blankDoc(): TicketDoc {
+function blankDoc(): FullTicketDoc {
   return {
     version: SCHEMA_VERSION,
     paper: {
@@ -96,8 +97,11 @@ function blankDoc(): TicketDoc {
 // host's object. Edits are emitted out as fresh snapshots (one-way data flow).
 // A JSON round-trip is the right clone here: a TicketDoc is JSON-serializable by
 // definition (it is persisted as JSON), and it strips Vue's reactive proxies.
-function snapshot(d: TicketDoc): TicketDoc {
-  return JSON.parse(JSON.stringify(d)) as TicketDoc
+// The copy has its defaults written out (a document may omit `version` and
+// `elements`), the way the renderer reads an absent one.
+function snapshot(d: TicketDoc): FullTicketDoc {
+  const copy = JSON.parse(JSON.stringify(d)) as TicketDoc
+  return { ...copy, version: copy.version ?? SCHEMA_VERSION, elements: copy.elements ?? [] }
 }
 
 // Decimals and thousands grouping for the canvas, mirroring `format.rs` closely
@@ -106,8 +110,13 @@ function snapshot(d: TicketDoc): TicketDoc {
 function displayNumber(raw: string, fmt: NumberFormat): string {
   const n = Number(raw.trim().replace(/,/g, ''))
   if (!Number.isFinite(n)) return raw
-  const [int, frac] = Math.abs(n).toFixed(Math.max(0, fmt.decimals)).split('.')
-  const grouped = fmt.thousands ? int.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : int
+  const [int, frac] = Math.abs(n)
+    .toFixed(Math.max(0, fmt.decimals ?? NUMBER_FORMAT_DEFAULTS.decimals))
+    .split('.')
+  const grouped =
+    (fmt.thousands ?? NUMBER_FORMAT_DEFAULTS.thousands)
+      ? int.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+      : int
   return (n < 0 ? '-' : '') + grouped + (frac ? `.${frac}` : '')
 }
 
@@ -121,10 +130,10 @@ function createTicketEditor(opts: TicketEditorOptions) {
   )
 
   const initial = toValue(opts.modelValue)
-  const doc = ref<TicketDoc>(initial ? snapshot(initial) : blankDoc())
+  const doc = ref<FullTicketDoc>(initial ? snapshot(initial) : blankDoc())
   // Track the snapshot we last emitted so the round-trip through v-model doesn't
   // echo back into our state (which would loop); a genuinely new doc still loads.
-  let lastEmitted: TicketDoc | null = null
+  let lastEmitted: FullTicketDoc | null = null
   watch(
     () => toValue(opts.modelValue),
     (v) => {

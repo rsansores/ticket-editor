@@ -56,10 +56,20 @@ export interface Style {
 
 /** Numeric formatting for a variable. */
 export interface NumberFormat {
-  decimals: number
-  rounding: Rounding
-  thousands: boolean
+  /** Decimal places to keep. Absent means 2. */
+  decimals?: number
+  /** How the last kept digit is rounded. Absent means `half_up`. */
+  rounding?: Rounding
+  /** Insert a thousands separator. Absent means false. */
+  thousands?: boolean
 }
+
+/** What the renderer prints for a `NumberFormat` field that is absent. */
+export const NUMBER_FORMAT_DEFAULTS: Readonly<Required<NumberFormat>> = Object.freeze({
+  decimals: 2,
+  rounding: 'half_up',
+  thousands: false,
+})
 
 /** A literal piece of text. */
 export interface TextKind {
@@ -139,41 +149,30 @@ export interface VariableKind {
 
 export type ElementKind = TextKind | VariableKind | ImageKind | QrKind | BarcodeKind | MarkerKind
 
-export interface Element {
+/** What every element has, whatever it renders. */
+export interface ElementBase {
   id: string
   row: number
   col: number
   /** Fine vertical nudge in rows (fractional/negative allowed). */
   y_offset?: number
   style?: Style
-  // ElementKind is flattened onto the element (serde `#[serde(flatten)]`).
-  type: 'text' | 'variable' | 'image' | 'qr' | 'barcode' | 'marker'
-  content?: string
-  // marker
-  name?: string
-  path?: string
-  length?: number
-  align?: Align
-  wrap?: boolean
-  max_lines?: number
-  number?: NumberFormat
-  date_format?: string
-  // image
-  data?: string
-  w?: number
-  h?: number
-  mode?: ImageMode
-  // qr
-  value?: string
-  from_variable?: boolean
-  size?: number
-  // barcode
-  symbology?: Symbology
-  width?: number
-  height?: number
   /** Show only when this holds (hides in place — does not collapse rows). */
   condition?: Condition
 }
+
+/**
+ * A placed element: where it sits, plus what it renders — one of the kinds,
+ * told apart by `type` (serde flattens `ElementKind` onto the element). Narrow
+ * on `el.type` to reach a kind's own fields. The same shape as the OpenAPI
+ * schema `TicketElement` that `ticket-core`'s `utoipa` feature publishes, so a
+ * document an API returns is a `TicketDoc` here with no mapping.
+ */
+export type Element = ElementBase & ElementKind
+
+/** The element of one kind: `ElementOf<'variable'>`. */
+export type ElementOf<T extends ElementKind['type']> = ElementBase &
+  Extract<ElementKind, { type: T }>
 
 export interface Paper {
   width_chars: number
@@ -200,7 +199,8 @@ export interface Paper {
  * `sumif(sale.movements, payment == "CASH", qty)` or `count(sale.sales)`.
  */
 export interface Computed {
-  /** Unique name; the value is available at `calc.<name>`. */
+  /** Name of the value, available at `calc.<name>` (or `row.<name>` for a band's
+   *  row formula). A later formula of the same name replaces the value. */
   name: string
   /** The formula evaluated to produce the value. */
   formula: string
@@ -234,15 +234,26 @@ export interface ComputedResult {
 }
 
 export interface TicketDoc {
-  version: number
+  /** Schema version. Absent means the current one (`SCHEMA_VERSION`). */
+  version?: number
   paper: Paper
-  elements: Element[]
+  /** Placed elements. Absent means none. */
+  elements?: Element[]
   /** Flow bands: loops (repeat per item) and/or conditionals (collapse when false). */
   regions?: Region[]
   /** Calculated variables, exposed under the `calc.` namespace. */
   computed?: Computed[]
   /** Default monospace font family id for the whole ticket (elements override). */
   font?: string
+}
+
+/**
+ * A `TicketDoc` with its defaults written out: what the editor holds, and what
+ * it hands back through `update:modelValue` and `onSave`.
+ */
+export interface FullTicketDoc extends TicketDoc {
+  version: number
+  elements: Element[]
 }
 
 /** A node in the variable tree the host app feeds the editor. */

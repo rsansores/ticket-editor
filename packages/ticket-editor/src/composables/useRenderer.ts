@@ -82,7 +82,7 @@ function ensureFont(id: string): Promise<void> {
 function fontsUsed(doc: TicketDoc): string[] {
   const s = new Set<string>()
   if (doc.font) s.add(doc.font)
-  for (const el of doc.elements) if (el.style?.font) s.add(el.style.font)
+  for (const el of doc.elements ?? []) if (el.style?.font) s.add(el.style.font)
   return [...s]
 }
 

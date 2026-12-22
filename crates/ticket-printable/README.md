@@ -51,7 +51,7 @@ well-known third-party types are behind features of the same name — enable the
 ones your models use and they map for free:
 
 ```toml
-ticket-printable = { version = "0.2", features = ["derive", "uuid", "chrono", "rust_decimal"] }
+ticket-printable = { version = "0.5", features = ["derive", "uuid", "chrono", "rust_decimal"] }
 ```
 
 | Feature | Type | Maps to |
@@ -60,6 +60,25 @@ ticket-printable = { version = "0.2", features = ["derive", "uuid", "chrono", "r
 | `chrono` | `DateTime` / `NaiveDateTime` / `NaiveDate` | date |
 | `rust_decimal` | `Decimal` | number (string-encoded, scale preserved) |
 
+A unit enum derives too: each variant prints through its `Display`, it is a
+text variable, and its sample is the first variant, or the one marked
+`#[printable(sample)]`.
+
+```rust
+#[derive(Printable)]
+enum PaymentMethod {
+    Cash,
+    #[printable(sample)]
+    Card,
+}
+impl std::fmt::Display for PaymentMethod { /* … */ }
+```
+
+With `chrono`, `to_value_in(&ctx, &zone)` renders every date in a time zone:
+each date leaf that holds an RFC 3339 instant is rewritten to that instant's
+local time, with the offset in force at that instant. Text that happens to look
+like a date is left alone.
+
 Don't like a convention? Omit the feature and `impl Printable for YourType`
 (three short methods).
 
@@ -67,7 +86,7 @@ Don't like a convention? Omit the feature and `impl Printable for YourType`
 
 There is deliberately **no** computed-field attribute. Derived values (e.g. a
 Google-Maps QR built from `latitude`/`longitude`) are authored in the editor as
-`{path}` templates and evaluated inside `ticket-core`, so the browser preview and
+calculated values (`computed` formulas) and evaluated inside `ticket-core`, so the browser preview and
 the printed ticket compute them identically. Just keep the raw ingredients
 visible (don't hide `latitude`/`longitude`).
 

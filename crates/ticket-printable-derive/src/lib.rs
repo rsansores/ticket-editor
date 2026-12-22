@@ -1,5 +1,5 @@
 //! `#[derive(Printable)]` — the projection from an annotated struct to the
-//! `variables` JSON a [`TicketDoc`](ticket_core) renders against.
+//! `variables` JSON a [`TicketDoc`](https://docs.rs/ticket-core) renders against.
 //!
 //! The derive is deliberately dumb: it walks the struct's named fields and, for
 //! each one the host hasn't hidden, emits three parallel things —
@@ -28,21 +28,32 @@
 //! `reception_unit.code` and `reception_unit.address.street`, not
 //! `reception_unit.unit.code`. The flattened field must project to an object;
 //! one that projects to anything else (an `Option` that is `None`) adds nothing.
+//!
+//! ## Enums
+//!
+//! An enum whose variants carry no data is a text leaf: it prints its
+//! `Display` output (derive `Display` with `strum`, or write it), and the editor
+//! previews the variant marked `#[printable(sample)]`, or the first one.
 
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{parse_macro_input, Data, DeriveInput, Fields};
 
-/// Derive [`ticket_printable::Printable`] for a struct with named fields.
+/// Derive [`Printable`](https://docs.rs/ticket-printable/latest/ticket_printable/trait.Printable.html) for a struct with named fields, or
+/// for an enum whose variants carry no data.
 ///
 /// Field attributes: `#[printable(hidden)]` excludes the field from every
 /// projection; `#[printable(flatten)]` lifts its variables to this struct's
 /// level.
+///
+/// An enum of unit variants is a text leaf: its value is the variant's
+/// `Display` output, so the enum must implement `Display` (e.g. with
+/// `strum::Display`). Its sample — what the editor previews — is the variant
+/// marked `#[printable(sample)]`, or the first variant when none is.
 #[proc_macro_derive(Printable, attributes(printable))]
 pub fn derive_printable(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     let name = &input.ident;
-    let (impl_g, ty_g, where_g) = input.generics.split_for_impl();
 
     let fields = match &input.data {
         Data::Struct(s) => match &s.fields {
@@ -56,12 +67,17 @@ pub fn derive_printable(input: TokenStream) -> TokenStream {
                 .into();
             }
         },
-        _ => {
-            return syn::Error::new_spanned(name, "Printable can only be derived for structs")
-                .to_compile_error()
-                .into();
+        Data::Enum(e) => return derive_enum(&input, e).into(),
+        Data::Union(_) => {
+            return syn::Error::new_spanned(
+                name,
+                "Printable can only be derived for structs and enums",
+            )
+            .to_compile_error()
+            .into();
         }
     };
+    let (impl_g, ty_g, where_g) = input.generics.split_for_impl();
 
     let mut to_value = Vec::new();
     let mut sample = Vec::new();
@@ -133,6 +149,71 @@ pub fn derive_printable(input: TokenStream) -> TokenStream {
     .into()
 }
 
+/// A fieldless enum as a text leaf: the variant's `Display`, sampled at the
+/// `#[printable(sample)]` variant or the first.
+fn derive_enum(input: &DeriveInput, data: &syn::DataEnum) -> proc_macro2::TokenStream {
+    let name = &input.ident;
+    if let Some(variant) = data
+        .variants
+        .iter()
+        .find(|v| !matches!(v.fields, Fields::Unit))
+    {
+        return syn::Error::new_spanned(
+            variant,
+            "Printable can only be derived for an enum whose variants carry no data",
+        )
+        .to_compile_error();
+    }
+    let marked: Vec<_> = data
+        .variants
+        .iter()
+        .filter(|v| attrs_have_flag(&v.attrs, "sample"))
+        .collect();
+    let sample = match marked.as_slice() {
+        [] => match data.variants.first() {
+            Some(first) => first,
+            None => {
+                return syn::Error::new_spanned(
+                    name,
+                    "Printable needs at least one variant to take a sample from",
+                )
+                .to_compile_error();
+            }
+        },
+        [one] => *one,
+        [_, second, ..] => {
+            return syn::Error::new_spanned(
+                second,
+                "only one variant can be marked #[printable(sample)]",
+            )
+            .to_compile_error();
+        }
+    };
+    let sample = &sample.ident;
+    let (impl_g, ty_g, where_g) = input.generics.split_for_impl();
+    quote! {
+        impl #impl_g ::ticket_printable::Printable for #name #ty_g #where_g {
+            fn to_value(&self) -> ::ticket_printable::serde_json::Value {
+                ::ticket_printable::serde_json::Value::String(::std::string::ToString::to_string(self))
+            }
+            fn sample_json() -> ::ticket_printable::serde_json::Value {
+                ::ticket_printable::serde_json::Value::String(
+                    ::std::string::ToString::to_string(&#name::#sample),
+                )
+            }
+            fn var_types(
+                __prefix: &str,
+                __out: &mut ::std::collections::BTreeMap<::std::string::String, ::ticket_printable::VarType>,
+            ) {
+                __out.insert(
+                    __prefix.trim_end_matches('.').to_string(),
+                    ::ticket_printable::VarType::Text,
+                );
+            }
+        }
+    }
+}
+
 /// True when the field carries `#[printable(hidden)]`.
 fn is_hidden(field: &syn::Field) -> bool {
     has_flag(field, "hidden")
@@ -140,8 +221,13 @@ fn is_hidden(field: &syn::Field) -> bool {
 
 /// True when the field's `#[printable(...)]` holds `flag`.
 fn has_flag(field: &syn::Field, flag: &str) -> bool {
+    attrs_have_flag(&field.attrs, flag)
+}
+
+/// True when one of `attrs` is a `#[printable(...)]` holding `flag`.
+fn attrs_have_flag(attrs: &[syn::Attribute], flag: &str) -> bool {
     let mut found = false;
-    for attr in &field.attrs {
+    for attr in attrs {
         if !attr.path().is_ident("printable") {
             continue;
         }

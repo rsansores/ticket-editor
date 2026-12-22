@@ -41,6 +41,22 @@ that width, so a real value can never overflow its slot and disturb the layout.
 > printer's dot width (e.g. 384 for 58 mm, 576 for 80 mm) — then the preview is 1:1
 > with the paper.
 
+## Optional features
+
+| Feature | Adds |
+|---|---|
+| `normalize` | shrink a document's images for transport to a device |
+| `escpos` | ESC/POS bytes for a thermal printer, with a printer profile |
+| `bundled-fonts` | the default monospace fonts, embedded |
+| `utoipa` | `utoipa::ToSchema` for every document type: described, bounded, with discriminated unions |
+| `validator` | `validator::Validate` for `TicketDoc`, so a request can hold it with `#[validate(nested)]` |
+
+The bounds the schema publishes live in `ticket_core::limits`, and
+`TicketDoc::limit_violations()` checks them without either feature.
+`StrictTicketDoc` reads a document refusing any field the format does not have
+(with `utoipa`, it publishes the closed schema, `TicketDocStrict`); plain
+`TicketDoc` reads past them, so a newer editor's document still loads.
+
 See the [full documentation and the Vue editor](https://github.com/rsansores/ticket-editor)
 for the document schema, loops/conditionals, and the embeddable UI.
 

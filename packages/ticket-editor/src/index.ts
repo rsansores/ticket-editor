@@ -44,11 +44,19 @@ export type { Messages, Locale } from './i18n'
 
 export type {
   TicketDoc,
+  FullTicketDoc,
   Paper,
   Element,
+  ElementBase,
+  ElementOf,
   ElementKind,
   TextKind,
   VariableKind,
+  ImageKind,
+  ImageMode,
+  QrKind,
+  BarcodeKind,
+  MarkerKind,
   Style,
   Align,
   VAlign,
@@ -63,4 +71,4 @@ export type {
   ComputedResult,
   Symbology,
 } from './types'
-export { SCHEMA_VERSION } from './types'
+export { NUMBER_FORMAT_DEFAULTS, SCHEMA_VERSION } from './types'

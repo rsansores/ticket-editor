@@ -20,30 +20,39 @@ pub const SCHEMA_VERSION: u32 = 2;
 
 /// A complete ticket layout.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema))]
 pub struct TicketDoc {
     /// Schema version of this document.
     #[serde(default = "default_version")]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 2))]
     pub version: u32,
     /// Paper / printable-area configuration.
     pub paper: Paper,
-    /// Placed elements. Order is irrelevant to rendering (position is absolute);
-    /// it only matters for editor z-stacking / selection.
+    /// Placed elements. Their order does not change the print (every position is
+    /// absolute); it is only the stacking order an editor shows them in.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 500))]
     pub elements: Vec<Element>,
     /// Row-bands with flow behaviour: loops (repeat per item) and/or conditions
-    /// (collapse when false). Elements are captured by the band whose row-range
-    /// contains them. See `render` for the flow transform.
+    /// (collapse when false). An element belongs to the band whose rows contain
+    /// it.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 100))]
     pub regions: Vec<Region>,
     /// Calculated variables: named values derived from other variables (join,
     /// arithmetic, …). Evaluated once before rendering and exposed under the
     /// reserved `calc.` namespace, so a QR / variable / condition references them
     /// by path exactly like host-supplied data. Empty for documents that use none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 100))]
     pub computed: Vec<Computed>,
     /// Default monospace font family id for the whole ticket. An element's own
-    /// `style.font` overrides it; `None` here means the built-in `"mono"`.
+    /// `style.font` overrides it; absent means the built-in `"mono"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(nullable = false, min_length = 1, max_length = 64)
+    )]
     pub font: Option<String>,
 }
 
@@ -63,10 +72,26 @@ pub struct TicketDoc {
 /// parsed and evaluated with strict bounds and no panics, so a hostile document
 /// can't misbehave; a formula that fails to parse resolves to blank.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "utoipa",
+    derive(utoipa::ToSchema),
+    schema(
+        as = TicketComputed,
+        description = "A calculated variable: a named value derived from other variables by \
+                       a small spreadsheet-like formula — dotted variable paths, `\"text\"` \
+                       and number literals, `+ - * / %`, comparisons, `and` / `or`, and \
+                       functions including aggregates over lists \
+                       (`sumif(sale.movements, payment == \"CASH\", qty)`, \
+                       `count(sale.sales)`). A formula that fails to parse resolves to blank."
+    )
+)]
 pub struct Computed {
-    /// Unique name; the value is exposed at path `calc.<name>`.
+    /// Name of the value, exposed at path `calc.<name>` (or `row.<name>` for a
+    /// band's row formula). A later formula of the same name replaces the value.
+    #[cfg_attr(feature = "utoipa", schema(min_length = 1, max_length = 64))]
     pub name: String,
     /// The formula evaluated to produce the value.
+    #[cfg_attr(feature = "utoipa", schema(min_length = 1, max_length = 1000))]
     pub formula: String,
 }
 
@@ -74,30 +99,41 @@ pub struct Computed {
 /// covers flow. A band may repeat (loop) and/or be conditional; combining both
 /// gives a loop that only appears when its condition holds.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketRegion))]
 pub struct Region {
-    /// Stable id (used by the editor to select the band).
+    /// Id the editor selects the band by. Keep it unique among the bands; the
+    /// print does not use it.
+    #[cfg_attr(feature = "utoipa", schema(min_length = 1, max_length = 64))]
     pub id: String,
     /// First content row covered (inclusive).
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 10000))]
     pub start_row: u32,
-    /// One past the last content row covered (exclusive); `end_row > start_row`.
+    /// One past the last content row covered (exclusive). A band whose
+    /// `end_row` is not past its `start_row` holds no element.
+    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 10000))]
     pub end_row: u32,
     /// Repeatable array path (e.g. `sale.items`). When set, the band renders
     /// once per item; elements inside resolve their variable paths against the
     /// current item first, then the document root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(nullable = false, min_length = 1, max_length = 200)
+    )]
     pub source: Option<String>,
     /// When set, the whole band (and the rows it occupies) only appears if this
     /// holds; otherwise those rows collapse and content below flows up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "utoipa", schema(nullable = false))]
     pub condition: Option<Condition>,
     /// Row-scoped formulas, evaluated once per loop iteration (in declaration
-    /// order, like doc-level `computed`). Values land under `row.<name>` for
-    /// elements inside this band — e.g. `line_total = round(qty * price, 2)`
-    /// gives every line its own amount column. On a conditional-only band
-    /// (`source: None`) they evaluate once when the band is shown. `row.*` never
-    /// resolves outside its own band. Empty (and absent from JSON) for a
-    /// document that doesn't use them, so v2 documents parse unchanged.
+    /// order, like the document's `computed`). Values land under `row.<name>`
+    /// for elements inside this band — e.g. `line_total = round(qty * price, 2)`
+    /// gives every line its own amount column. On a band without a `source`
+    /// they evaluate once when the band is shown. `row.*` never resolves
+    /// outside its own band.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "utoipa", schema(max_items = 100))]
     pub computed: Vec<Computed>,
 }
 
@@ -116,19 +152,23 @@ pub const MARKER_NAMES: [&str; 4] = ["cut", "feed", "beep", "drawer"];
 
 /// A simple, non-programmer condition: `<var> <op> [value]`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketCondition))]
 pub struct Condition {
     /// Variable path — relative to the loop item when inside a loop, else absolute.
+    #[cfg_attr(feature = "utoipa", schema(min_length = 1, max_length = 200))]
     pub var: String,
     /// The comparison operator.
     pub op: CondOp,
     /// Comparison operand (ignored by `is_set` / `is_empty`). Compared numerically
     /// when both sides parse as numbers, else as text.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(max_length = 200))]
     pub value: String,
 }
 
 /// Condition operators, kept to what a non-programmer reads at a glance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketCondOp))]
 #[serde(rename_all = "snake_case")]
 pub enum CondOp {
     /// Value is present and non-empty.
@@ -160,35 +200,53 @@ fn default_version() -> u32 {
 /// concrete raster; both the native and wasm renderer read these identical
 /// numbers, which is what makes the two outputs byte-for-byte equal.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(
+    feature = "utoipa",
+    derive(utoipa::ToSchema),
+    schema(
+        as = TicketPaper,
+        description = "The paper and printer a ticket is laid out for: a grid of monospace \
+                       character cells, its margins, and the pixels of one cell."
+    )
+)]
 pub struct Paper {
     /// Total printable width in character columns (e.g. 32 for 58mm, 48 for 80mm).
+    #[cfg_attr(feature = "utoipa", schema(minimum = 16, maximum = 128))]
     pub width_chars: u32,
     /// Columns of unusable margin on the left (printers cannot ink the full width).
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
     pub margin_left_chars: u32,
     /// Columns of unusable margin on the right.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
     pub margin_right_chars: u32,
     /// Blank lines reserved at the top.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
     pub margin_top_lines: u32,
     /// Blank lines reserved at the bottom.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 64))]
     pub margin_bottom_lines: u32,
     /// Pixel width of a single character cell.
     #[serde(default = "default_cell_w")]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 128))]
     pub cell_width_px: u32,
     /// Pixel height of a single character cell (the line height).
     #[serde(default = "default_cell_h")]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 128))]
     pub cell_height_px: u32,
     /// Font size in pixels used to rasterize glyphs inside a cell.
     #[serde(default = "default_font_px")]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 1.0, maximum = 128.0))]
     pub font_px: f32,
     /// Minimum number of content lines. The ticket is at least this tall, so
     /// trailing blank lines (e.g. space for a signature or a tear-off) are
     /// preserved even though no element occupies them. The real height is
     /// `max(min_rows, lowest element)`.
     #[serde(default)]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 1000))]
     pub min_rows: u32,
 }
 
@@ -212,9 +270,13 @@ impl Paper {
 }
 
 /// A single placed thing on the grid.
+///
+/// Its OpenAPI schema (the `utoipa` feature) is written by hand in
+/// `openapi.rs`: one alternative per kind, each carrying these fields too.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Element {
-    /// Stable id (used by the editor for selection / drag). Not used by the renderer.
+    /// Id the editor selects the element by. Keep it unique among the
+    /// elements; the print does not use it.
     pub id: String,
     /// Grid row (0-based, before the top margin is applied).
     pub row: u32,
@@ -349,6 +411,7 @@ pub enum ElementKind {
 
 /// A 1D barcode symbology.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketSymbology))]
 #[serde(rename_all = "snake_case")]
 pub enum Symbology {
     /// Code 128 — dense, encodes the full printable ASCII range (general default).
@@ -362,9 +425,11 @@ pub enum Symbology {
 
 /// How a numeric value is rendered.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketNumberFormat))]
 pub struct NumberFormat {
     /// Number of decimal places to keep.
     #[serde(default = "default_decimals")]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 0, maximum = 10))]
     pub decimals: u8,
     /// How the last kept digit is rounded.
     #[serde(default)]
@@ -378,9 +443,10 @@ fn default_decimals() -> u8 {
     2
 }
 
-/// Rounding strategy for the final decimal. `HalfUp` is the everyday default;
-/// `HalfEven` (banker's) is what accounting usually wants; `Down` truncates.
+/// Rounding strategy for the final decimal. `half_up` is the everyday default;
+/// `half_even` (banker's) is what accounting usually wants; `down` truncates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketRounding))]
 #[serde(rename_all = "snake_case")]
 pub enum Rounding {
     /// Round half away from zero (the everyday default).
@@ -396,6 +462,7 @@ pub enum Rounding {
 
 /// Horizontal alignment of a value within its reserved character width.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketAlign))]
 #[serde(rename_all = "snake_case")]
 pub enum Align {
     /// Left-aligned within the reserved width.
@@ -431,6 +498,7 @@ impl Default for ImageMode {
 /// controls whether a big title hugs the top, centre, or bottom of its rows —
 /// the lever for tightening the gap to an adjacent line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketVAlign))]
 #[serde(rename_all = "snake_case")]
 pub enum VAlign {
     /// Glyph hugs the top of its block.
@@ -444,6 +512,7 @@ pub enum VAlign {
 
 /// Per-element visual styling.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "utoipa", derive(utoipa::ToSchema), schema(as = TicketStyle))]
 pub struct Style {
     /// Render with the bold face.
     #[serde(default)]
@@ -455,15 +524,19 @@ pub struct Style {
     /// text. A char at scale `s` occupies `s` columns × `s` rows, so the grid
     /// stays exact at any size — no sub-cell fractions to cause overlap glitches.
     #[serde(default = "default_scale")]
+    #[cfg_attr(feature = "utoipa", schema(minimum = 1, maximum = 4))]
     pub scale: u8,
     /// Vertical placement of the glyph within its cell block (matters at scale > 1).
     #[serde(default)]
     pub valign: VAlign,
-    /// Monospace font family id for this element (e.g. `"jetbrains-mono"`). `None`
-    /// falls back to the document's default font, then the built-in `"mono"`.
-    /// The family must be available to the renderer or the render fails with
-    /// `MissingFont`.
+    /// Monospace font family id for this element (e.g. `"jetbrains-mono"`).
+    /// Absent falls back to the document's default font, then the built-in
+    /// `"mono"`. A family the renderer was not given fails the render.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        feature = "utoipa",
+        schema(nullable = false, min_length = 1, max_length = 64)
+    )]
     pub font: Option<String>,
 }
 

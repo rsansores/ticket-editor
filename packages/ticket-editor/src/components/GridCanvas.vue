@@ -9,7 +9,7 @@
 //     and draggable — nothing is ever hidden or moved on its own;
 //   * overlaps are allowed but clearly flagged, never auto-resolved.
 import { computed, ref } from 'vue'
-import { RESERVED_ROW_NAMES, type Element, type Region, type TicketDoc } from '../types'
+import { RESERVED_ROW_NAMES, type Element, type FullTicketDoc, type Region } from '../types'
 import {
   contentRows,
   elementFootprint,
@@ -23,7 +23,7 @@ import { useT } from '../i18n'
 const t = useT()
 
 const props = defineProps<{
-  doc: TicketDoc
+  doc: FullTicketDoc
   selectedId: string | null
   /** Currently selected band id (configured in the right drawer). */
   selectedBandId?: string | null
@@ -216,7 +216,8 @@ function isUnavailable(el: Element): boolean {
 function label(el: Element): string {
   if (isUnavailable(el)) return t('unavailable')
   if (el.type === 'marker') return `✂ ${el.name ?? ''}`
-  if (el.type !== 'variable') return el.content ?? ''
+  if (el.type === 'text') return el.content ?? ''
+  if (el.type !== 'variable') return ''
   // A variable reads as its sample value; with no sample (or in fields mode) it
   // falls back to its name.
   return (!props.showFields && sampleValue(el)) || (el.path ?? '')

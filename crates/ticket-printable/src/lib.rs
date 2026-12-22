@@ -32,6 +32,17 @@
 //! the struct holding it, as `serde(flatten)` does: a read model wrapping a row
 //! prints the row's fields as its own.
 //!
+//! `#[derive(Printable)]` on an enum whose variants carry no data makes it a
+//! text leaf that prints its `Display` output; `#[printable(sample)]` on a
+//! variant picks what the editor previews (the first variant otherwise).
+//!
+//! ## Dates, in the zone the ticket prints in
+//!
+//! With the `chrono` feature, [`to_value_in`] projects like
+//! [`Printable::to_value`] but writes every date instant in a time zone, with
+//! that zone's offset at each instant — so a receipt shows the local clock, not
+//! the UTC a model stores.
+//!
 //! [`ticket-core`]: https://crates.io/crates/ticket-core
 
 #![forbid(unsafe_code)]
@@ -145,6 +156,88 @@ macro_rules! printable_display {
             }
         }
     )*};
+}
+
+/// [`Printable::to_value`] with every date instant written in `zone`.
+///
+/// A [`DateTime`](chrono::DateTime) projects as RFC 3339 in whatever offset it
+/// holds — UTC, for a model that stores instants as most do. A ticket's
+/// `date_format` reshapes the digits it is given and never converts, so a sale
+/// closed at 22:18 UTC would print 22:18 on a receipt in Tijuana. This writes
+/// each instant in the zone the ticket is printed in, with that zone's offset
+/// *at that instant* (`2026-11-14T14:18:00-08:00`), so a summary spanning a
+/// daylight-saving change prints every line in the clock it happened on.
+///
+/// Only leaves the projection types as [`VarType::Date`] are touched, and of
+/// those only text that parses as an RFC 3339 instant; a `NaiveDateTime` (no
+/// offset, nothing to convert) and a text field that happens to hold a
+/// timestamp are left as written.
+///
+/// ```
+/// use chrono::{DateTime, FixedOffset, TimeZone, Utc};
+/// use ticket_printable::{serde_json::json, to_value_in, Printable};
+///
+/// #[derive(Printable)]
+/// struct Sale {
+///     closed_at: DateTime<Utc>,
+///     note: String,
+/// }
+///
+/// let sale = Sale {
+///     closed_at: Utc.with_ymd_and_hms(2026, 11, 14, 22, 18, 0).unwrap(),
+///     note: "2026-11-14T22:18:00Z".into(),
+/// };
+/// let zone = FixedOffset::west_opt(8 * 3600).unwrap();
+/// assert_eq!(
+///     to_value_in(&sale, &zone),
+///     json!({ "closed_at": "2026-11-14T14:18:00-08:00", "note": "2026-11-14T22:18:00Z" })
+/// );
+/// ```
+#[cfg(feature = "chrono")]
+pub fn to_value_in<P, Tz>(value: &P, zone: &Tz) -> Value
+where
+    P: Printable,
+    Tz: chrono::TimeZone,
+    Tz::Offset: std::fmt::Display,
+{
+    let mut types = BTreeMap::new();
+    P::var_types("", &mut types);
+    let mut value = value.to_value();
+    localize(&mut value, "", &types, zone);
+    value
+}
+
+/// Every date leaf under `path` in `zone`. An array's items are addressed
+/// without an index, as [`Printable::var_types`] names them.
+#[cfg(feature = "chrono")]
+fn localize<Tz>(value: &mut Value, path: &str, types: &BTreeMap<String, VarType>, zone: &Tz)
+where
+    Tz: chrono::TimeZone,
+    Tz::Offset: std::fmt::Display,
+{
+    match value {
+        Value::Object(fields) => {
+            for (key, field) in fields.iter_mut() {
+                let path = if path.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{path}.{key}")
+                };
+                localize(field, &path, types, zone);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                localize(item, path, types, zone);
+            }
+        }
+        Value::String(text) if types.get(path) == Some(&VarType::Date) => {
+            if let Ok(at) = chrono::DateTime::parse_from_rfc3339(text) {
+                *text = at.with_timezone(zone).to_rfc3339();
+            }
+        }
+        _ => {}
+    }
 }
 
 // ---- leaf impls (std, always on) ------------------------------------------

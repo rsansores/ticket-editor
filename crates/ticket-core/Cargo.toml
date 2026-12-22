@@ -13,12 +13,16 @@ categories = ["rendering", "wasm"]
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
+# `StrictTicketDoc` names where a wrong value sits below the document.
+serde_path_to_error = "0.1"
 ab_glyph = { workspace = true }
 png = { workspace = true }
 qrcodegen = { workspace = true }
 barcoders = { workspace = true }
 base64 = "0.22"
 image = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 [features]
 # Embed the editor's extra monospace font families into the crate so a backend
@@ -37,6 +41,16 @@ normalize = ["dep:image"]
 # no dependencies — it is `png` (already required) plus std. Off by default only
 # because a build that just draws the preview has no printer to talk to.
 escpos = []
+# `ToSchema` for the document types: the OpenAPI schema of a `TicketDoc`, so an
+# API can carry the document itself instead of a mirror of it. Every type and
+# field is described, every bound in `limits` is published, the element and
+# image-mode unions are discriminated by their tag. Off by default — only a
+# service that publishes an OpenAPI document has any use for it.
+utoipa = ["dep:utoipa"]
+# `validator::Validate` for `TicketDoc`, over `TicketDoc::limit_violations`: a
+# host validates the document inside its own request type with
+# `#[validate(nested)]` and a refusal names the field as the body nests it.
+validator = ["dep:validator"]
 
 [[example]]
 name = "print"
@@ -48,3 +62,5 @@ base64 = "0.22"
 # Only to build the JPEG/WebP fixtures the `normalize` tests feed in. The crate
 # itself never encodes with it.
 image = { workspace = true }
+# Only to nest a `TicketDoc` in a derived request type, as a host does.
+validator = { workspace = true, features = ["derive"] }

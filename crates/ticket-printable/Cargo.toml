@@ -23,3 +23,7 @@ derive = ["dep:ticket-printable-derive"]
 uuid = ["dep:uuid"]
 chrono = ["dep:chrono"]
 rust_decimal = ["dep:rust_decimal"]
+
+[dev-dependencies]
+# Only for the `to_value_in` tests: a zone with daylight-saving rules.
+chrono-tz = { version = "0.10", default-features = false }
