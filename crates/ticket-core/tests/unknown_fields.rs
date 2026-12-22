@@ -146,6 +146,89 @@ fn strict_names_where_a_wrong_value_sits() {
     let mut doc = full_doc();
     doc.as_object_mut().unwrap().remove("paper");
     assert_eq!(strict_refusal(&doc), "missing field `paper`");
+    let mut doc = full_doc();
+    doc["elements"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("content");
+    assert_eq!(
+        strict_refusal(&doc),
+        "at `elements[0]`: missing field `content`"
+    );
+}
+
+/// Every field of every kind, sent as the wrong type, is named — the kind's
+/// own fields included, which serde alone reports at the element.
+#[test]
+fn strict_names_a_wrong_value_in_every_field_of_every_element() {
+    let elements = full_doc()["elements"].as_array().unwrap().clone();
+    let mut checked = 0;
+    for (i, element) in elements.iter().enumerate() {
+        for (field, value) in element.as_object().unwrap() {
+            if field == "type" {
+                continue;
+            }
+            let (wrong, at) = match field.as_str() {
+                "mode" if value["kind"] == "threshold" => (
+                    json!({ "kind": "threshold", "level": [] }),
+                    format!("elements[{i}].mode.level"),
+                ),
+                "number" => (
+                    json!({ "decimals": [] }),
+                    format!("elements[{i}].number.decimals"),
+                ),
+                "style" => (json!({ "bold": [] }), format!("elements[{i}].style.bold")),
+                "condition" => (
+                    json!({ "var": [], "op": "gt" }),
+                    format!("elements[{i}].condition.var"),
+                ),
+                _ => (json!([]), format!("elements[{i}].{field}")),
+            };
+            let mut doc = full_doc();
+            doc["elements"][i][field.as_str()] = wrong;
+            let refusal = strict_refusal(&doc);
+            assert!(
+                refusal.starts_with(&format!("at `{at}`: ")),
+                "{at}: {refusal}"
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 40, "only {checked}");
+}
+
+/// A key sent twice is refused where it is, as a typed read refuses it.
+#[test]
+fn strict_refuses_a_repeated_key_at_every_level() {
+    let plain = r#"{"version":2,"version":2,"paper":{"width_chars":40}}"#;
+    assert!(serde_json::from_str::<TicketDoc>(plain).is_err());
+    assert_eq!(
+        serde_json::from_str::<StrictTicketDoc>(plain)
+            .unwrap_err()
+            .to_string(),
+        "at `version`: duplicate field `version` at line 1 column 22"
+    );
+    for path in every_object() {
+        let doc = with_unknown(&path).to_string();
+        let twice = doc.replacen(
+            &format!("\"{UNKNOWN}\":1"),
+            &format!("\"{UNKNOWN}\":1,\"{UNKNOWN}\":2"),
+            1,
+        );
+        assert_ne!(doc, twice);
+        let refusal = serde_json::from_str::<StrictTicketDoc>(&twice)
+            .unwrap_err()
+            .to_string();
+        let field = if path.is_empty() {
+            UNKNOWN.to_string()
+        } else {
+            format!("{path}.{UNKNOWN}")
+        };
+        assert!(
+            refusal.starts_with(&format!("at `{field}`: duplicate field `{UNKNOWN}`")),
+            "{path}: {refusal}"
+        );
+    }
 }
 
 #[test]

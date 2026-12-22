@@ -22,7 +22,8 @@ the document and no mapping layer.
   `length` and the `min` / `max` / `value` params.
 - `ticket-core`: `StrictTicketDoc`, a document read refusing any field the
   format does not have, at any depth, with the place named
-  (``at `elements[3].mode`: unknown field …``). It serializes as the document
+  (``at `elements[3].mode`: unknown field …``), refusing a key sent twice and
+  naming the field a wrong value sits in. It serializes as the document
   and validates as it does; with `utoipa` it publishes the closed schema
   (`TicketDocStrict`, …, every object `additionalProperties: false`). Plain
   `TicketDoc` keeps reading past unknown fields.

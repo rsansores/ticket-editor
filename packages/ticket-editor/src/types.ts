@@ -65,11 +65,11 @@ export interface NumberFormat {
 }
 
 /** What the renderer prints for a `NumberFormat` field that is absent. */
-export const NUMBER_FORMAT_DEFAULTS: Required<NumberFormat> = {
+export const NUMBER_FORMAT_DEFAULTS: Readonly<Required<NumberFormat>> = Object.freeze({
   decimals: 2,
   rounding: 'half_up',
   thousands: false,
-}
+})
 
 /** A literal piece of text. */
 export interface TextKind {
@@ -199,7 +199,8 @@ export interface Paper {
  * `sumif(sale.movements, payment == "CASH", qty)` or `count(sale.sales)`.
  */
 export interface Computed {
-  /** Unique name; the value is available at `calc.<name>`. */
+  /** Name of the value, available at `calc.<name>` (or `row.<name>` for a band's
+   *  row formula). A later formula of the same name replaces the value. */
   name: string
   /** The formula evaluated to produce the value. */
   formula: string

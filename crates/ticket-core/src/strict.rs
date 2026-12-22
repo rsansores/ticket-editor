@@ -7,20 +7,26 @@
 //! the build, so it is a type: a request holds `StrictTicketDoc`, and a
 //! renderer elsewhere in the same program keeps reading plain `TicketDoc`.
 
+use std::fmt;
 use std::ops::{Deref, DerefMut};
 
-use serde::de::Error as _;
+use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::Value;
+use serde_json::{Map, Number, Value};
 
-use crate::schema::TicketDoc;
+use crate::schema::{Align, ImageMode, NumberFormat, Symbology, TicketDoc};
 
 /// A [`TicketDoc`] that was read refusing every field the format does not have.
 ///
 /// It serializes exactly as the document. Reading it refuses:
 ///
-/// - a value of the wrong type or shape, with serde's message, as
-///   ``at `paper.width_chars`: invalid type: …`` (no `at` prefix at the root);
+/// - a value of the wrong type or shape, with serde's message, at the field
+///   that holds it, as ``at `paper.width_chars`: invalid type: …`` or
+///   ``at `elements[0].content`: invalid type: …`` (no `at` prefix at the
+///   root); a required field that is absent is named in the message, at the
+///   object that lacks it (``at `elements[0]`: missing field `content` ``);
+/// - a key repeated in one object, at any depth, as
+///   ``at `paper.width_chars`: duplicate field `width_chars` ``;
 /// - a field the format does not have, at any depth, as
 ///   ``at `elements[3].mode`: unknown field `colour`, expected one of …`` —
 ///   the object that holds it, then the field.
@@ -77,13 +83,161 @@ impl Serialize for StrictTicketDoc {
 
 impl<'de> Deserialize<'de> for StrictTicketDoc {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
-        let doc = serde_path_to_error::deserialize::<_, TicketDoc>(&value)
-            .map_err(|e| D::Error::custom(at(&e.path().to_string(), &e.inner().to_string())))?;
+        let value = deserializer.deserialize_any(Buffer {
+            path: String::new(),
+        })?;
+        let doc = serde_path_to_error::deserialize::<_, TicketDoc>(&value).map_err(|e| {
+            let path = e.path().to_string();
+            D::Error::custom(
+                element_field_error(&value, &path)
+                    .unwrap_or_else(|| at(&path, &e.inner().to_string())),
+            )
+        })?;
         match unknown_field(&value) {
             Some(refusal) => Err(D::Error::custom(refusal)),
             None => Ok(StrictTicketDoc(doc)),
         }
+    }
+}
+
+/// `inner` appended to `outer` as a field path is written: a dot before a
+/// field, nothing before an index.
+fn join(outer: &str, inner: &str) -> String {
+    match (outer.is_empty(), inner.starts_with('[')) {
+        _ if inner.is_empty() => outer.to_string(),
+        (true, _) => inner.to_string(),
+        (false, true) => format!("{outer}{inner}"),
+        (false, false) => format!("{outer}.{inner}"),
+    }
+}
+
+/// Reads the input into a `Value` the way `Value` itself does, except that a
+/// key repeated in one object is refused, as a typed read refuses it, rather
+/// than the last one silently kept.
+struct Buffer {
+    path: String,
+}
+
+impl<'de> DeserializeSeed<'de> for Buffer {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+}
+
+impl<'de> Visitor<'de> for Buffer {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a JSON value")
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(Value::from(v))
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(Number::from_f64(v).map_or(Value::Null, Value::Number))
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_string()))
+    }
+    fn visit_string<E>(self, v: String) -> Result<Value, E> {
+        Ok(Value::String(v))
+    }
+    fn visit_none<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        deserializer.deserialize_any(self)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element_seed(Buffer {
+            path: join(&self.path, &format!("[{}]", items.len())),
+        })? {
+            items.push(item);
+        }
+        Ok(Value::Array(items))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut object = Map::new();
+        while let Some(key) = map.next_key::<String>()? {
+            if object.contains_key(&key) {
+                return Err(A::Error::custom(at(
+                    &join(&self.path, &key),
+                    &format!("duplicate field `{key}`"),
+                )));
+            }
+            let value = map.next_value_seed(Buffer {
+                path: join(&self.path, &key),
+            })?;
+            object.insert(key, value);
+        }
+        Ok(Value::Object(object))
+    }
+}
+
+/// Where a wrong value inside an element's kind sits. serde reads an
+/// element's kind fields from a buffer (the kind is `flatten`ed and tagged),
+/// so its error stops at `elements[i]` without naming the field; each of the
+/// kind's fields present is then read alone, as its own type, and the first
+/// that fails is named, down into `mode` and `number`.
+fn element_field_error(doc: &Value, path: &str) -> Option<String> {
+    let index: usize = path
+        .strip_prefix("elements[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()?;
+    let element = doc.get("elements")?.get(index)?.as_object()?;
+    let kind = element.get("type")?.as_str()?;
+    kind_fields(kind).iter().find_map(|&field| {
+        let value = element.get(field)?;
+        let (below, message) = field_error(field, value)?;
+        Some(at(&join(&join(path, field), &below), &message))
+    })
+}
+
+/// The refusal of `value` as the kind field `field` is typed: the path below
+/// the field and serde's message.
+fn field_error(field: &str, value: &Value) -> Option<(String, String)> {
+    fn read<T: serde::de::DeserializeOwned>(value: &Value) -> Option<(String, String)> {
+        serde_path_to_error::deserialize::<_, T>(value)
+            .err()
+            .map(|e| {
+                let below = e.path().to_string();
+                let below = if below == "." { String::new() } else { below };
+                (below, e.inner().to_string())
+            })
+    }
+    match field {
+        "content" | "data" | "value" | "name" | "path" => read::<String>(value),
+        "from_variable" | "wrap" => read::<bool>(value),
+        "w" | "h" | "size" | "width" | "height" | "length" => read::<u32>(value),
+        "max_lines" => read::<Option<u32>>(value),
+        "date_format" => read::<Option<String>>(value),
+        "symbology" => read::<Symbology>(value),
+        "align" => read::<Align>(value),
+        "number" => read::<Option<NumberFormat>>(value),
+        "mode" => read::<ImageMode>(value).map(|refusal| {
+            let threshold = value.get("kind").and_then(Value::as_str) == Some("threshold");
+            match value
+                .get("level")
+                .filter(|_| threshold)
+                .and_then(read::<u8>)
+            {
+                Some((_, message)) => ("level".to_string(), message),
+                None => refusal,
+            }
+        }),
+        _ => None,
     }
 }
 

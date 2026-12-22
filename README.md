@@ -313,8 +313,9 @@ ticket-core = { version = "0.5", features = ["utoipa", "validator"] }
 newer editor still loads and prints. Where a document comes from strangers,
 hold a **`StrictTicketDoc`** instead: it refuses a field the format does not
 have, at any depth, naming the object that holds it
-(``at `elements[3].mode`: unknown field `colour`, …``), and names where a wrong
-value sits (``at `paper.width_chars`: invalid type: …``). It serializes as the
+(``at `elements[3].mode`: unknown field `colour`, …``), refuses a key sent twice,
+and names the field where a wrong value sits (``at `paper.width_chars`: invalid
+type: …``, ``at `elements[0].content`: …``). It serializes as the
 document, validates as it does, and with `utoipa` publishes the closed form of
 the schema (`TicketDocStrict`, `TicketPaperStrict`, …, every object
 `additionalProperties: false`), so one API can carry both forms. The choice is
