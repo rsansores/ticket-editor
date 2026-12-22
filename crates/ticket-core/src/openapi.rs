@@ -1,13 +1,19 @@
 //! The OpenAPI schema of the two tagged unions (the `utoipa` feature).
 //!
-//! Every other document type derives `ToSchema`. [`ElementKind`] and
-//! [`ImageMode`] are written here by hand because the derive publishes a
-//! serde-tagged enum of struct variants as anonymous inline objects, and a
-//! caller (or a client generator) can only tell the alternatives apart when
-//! each one is a named component and a `discriminator` maps every tag value to
-//! it. So each alternative is a component (`TicketTextKind`, …,
-//! `TicketImageThreshold`, `TicketImageDither`), the union is a `oneOf` of
-//! references to them, and the discriminator's mapping names all of them.
+//! Every other document type derives `ToSchema`. [`Element`] and [`ImageMode`]
+//! are written here by hand because the derive publishes a serde-tagged enum of
+//! struct variants as anonymous inline objects, and a caller (or a client
+//! generator) can only tell the alternatives apart when each one is a named
+//! component and a `discriminator` maps every tag value to it. So each
+//! alternative is a component (`TicketTextElement`, …, `TicketImageThreshold`,
+//! `TicketImageDither`), the union is a `oneOf` of references to them, and the
+//! discriminator's mapping names all of them.
+//!
+//! An element alternative carries the element's own fields (`id`, `row`, …)
+//! beside its kind's, rather than an `allOf` of the two: that is the shape the
+//! JSON has, and the only one that can be published closed. With the `strict`
+//! feature every alternative is `additionalProperties: false`, as the derived
+//! objects are.
 //!
 //! The bounds come from [`crate::limits`], the same constants the document is
 //! checked against, and `tests/openapi.rs` holds every alternative to the
@@ -15,6 +21,8 @@
 
 use std::borrow::Cow;
 
+#[cfg(feature = "strict")]
+use utoipa::openapi::schema::AdditionalProperties;
 use utoipa::openapi::schema::RefBuilder;
 use utoipa::openapi::schema::{
     Discriminator, KnownFormat, ObjectBuilder, OneOfBuilder, Schema, SchemaFormat, Type,
@@ -23,10 +31,11 @@ use utoipa::openapi::{Ref, RefOr};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::limits::{
-    BARCODE_HEIGHT, BARCODE_WIDTH, IMAGE_H, IMAGE_W, MAX_CODE_VALUE, MAX_CONTENT, MAX_DATE_FORMAT,
-    MAX_IMAGE_DATA, MAX_LINES, MAX_NAME, MAX_PATH, QR_SIZE, VARIABLE_LENGTH,
+    BARCODE_HEIGHT, BARCODE_WIDTH, IMAGE_H, IMAGE_W, MAX_CODE_VALUE, MAX_COL, MAX_CONTENT,
+    MAX_DATE_FORMAT, MAX_IMAGE_DATA, MAX_LINES, MAX_NAME, MAX_PATH, MAX_ROW, MAX_Y_OFFSET, QR_SIZE,
+    VARIABLE_LENGTH,
 };
-use crate::schema::{Align, ElementKind, ImageMode, NumberFormat, Symbology};
+use crate::schema::{Align, Condition, Element, ImageMode, NumberFormat, Style, Symbology};
 
 /// A component reference that carries its own description.
 fn reference<T: ToSchema>(description: &str) -> RefOr<Schema> {
@@ -89,6 +98,10 @@ fn alternative(
             object = object.required(name);
         }
     }
+    #[cfg(feature = "strict")]
+    {
+        object = object.additional_properties(Some(AdditionalProperties::FreeForm(false)));
+    }
     object.into()
 }
 
@@ -107,15 +120,15 @@ fn union(description: &str, tag: &str, alternatives: &[(&str, &str)]) -> RefOr<S
     one_of.discriminator(Some(discriminator)).into()
 }
 
-// ---- ElementKind ------------------------------------------------------------
+// ---- Element ----------------------------------------------------------------
 
 const ELEMENT_KINDS: [(&str, &str); 6] = [
-    ("text", "TicketTextKind"),
-    ("image", "TicketImageKind"),
-    ("qr", "TicketQrKind"),
-    ("barcode", "TicketBarcodeKind"),
-    ("marker", "TicketMarkerKind"),
-    ("variable", "TicketVariableKind"),
+    ("text", "TicketTextElement"),
+    ("image", "TicketImageElement"),
+    ("qr", "TicketQrElement"),
+    ("barcode", "TicketBarcodeElement"),
+    ("marker", "TicketMarkerElement"),
+    ("variable", "TicketVariableElement"),
 ];
 
 const ELEMENT_TAG: &str =
@@ -125,12 +138,74 @@ const FROM_VARIABLE: &str =
     "When true, `value` is a variable path resolved from the data at render time; \
      otherwise it is used literally. Omitted means false.";
 
+/// The fields every element has, whatever its kind.
+fn element_fields() -> Vec<(&'static str, RefOr<Schema>, bool)> {
+    vec![
+        (
+            "id",
+            text(
+                "Stable id of the element, unique within the document. It does not \
+                 change the print.",
+                Some(1),
+                MAX_NAME,
+            ),
+            true,
+        ),
+        (
+            "row",
+            cells(
+                "Grid row, counted from 0 before the top margin.",
+                (0, MAX_ROW),
+            ),
+            true,
+        ),
+        (
+            "col",
+            cells(
+                "Grid column, counted from 0 inside the content area; the margins \
+                 are added when it renders.",
+                (0, MAX_COL),
+            ),
+            true,
+        ),
+        (
+            "y_offset",
+            ObjectBuilder::new()
+                .schema_type(Type::Number)
+                .format(Some(SchemaFormat::KnownFormat(KnownFormat::Float)))
+                .description(Some(
+                    "Fine vertical nudge in rows, fractional or negative: it moves the \
+                     element's ink without changing its row. Omitted means 0, on the grid.",
+                ))
+                .minimum(Some(-MAX_Y_OFFSET))
+                .maximum(Some(MAX_Y_OFFSET))
+                .into(),
+            false,
+        ),
+        (
+            "style",
+            reference::<Style>("How the element is drawn. Omitted means the plain style."),
+            false,
+        ),
+        (
+            "condition",
+            reference::<Condition>(
+                "Show the element only when this holds. Unlike a conditional band it \
+                 does not collapse rows: the element is hidden in place.",
+            ),
+            false,
+        ),
+    ]
+}
+
 fn element_kind(
     value: &str,
     description: &str,
     fields: Vec<(&str, RefOr<Schema>, bool)>,
 ) -> RefOr<Schema> {
-    alternative(description, "type", value, ELEMENT_TAG, fields)
+    let mut all = element_fields();
+    all.extend(fields);
+    alternative(description, "type", value, ELEMENT_TAG, all)
 }
 
 fn element_kinds() -> [RefOr<Schema>; 6] {
@@ -323,19 +398,20 @@ fn element_kinds() -> [RefOr<Schema>; 6] {
     ]
 }
 
-impl PartialSchema for ElementKind {
+impl PartialSchema for Element {
     fn schema() -> RefOr<Schema> {
         union(
-            "What an element renders, told apart by its `type`.",
+            "A single thing placed on the grid at a row and a column, told apart by \
+             its `type`.",
             "type",
             &ELEMENT_KINDS,
         )
     }
 }
 
-impl ToSchema for ElementKind {
+impl ToSchema for Element {
     fn name() -> Cow<'static, str> {
-        Cow::Borrowed("TicketElementKind")
+        Cow::Borrowed("TicketElement")
     }
 
     fn schemas(schemas: &mut Vec<(String, RefOr<Schema>)>) {
@@ -347,6 +423,8 @@ impl ToSchema for ElementKind {
             (Symbology::name(), Symbology::schema()),
             (Align::name(), Align::schema()),
             (NumberFormat::name(), NumberFormat::schema()),
+            (Style::name(), Style::schema()),
+            (Condition::name(), Condition::schema()),
         ] {
             schemas.push((name.into_owned(), schema));
         }
@@ -354,6 +432,8 @@ impl ToSchema for ElementKind {
         Symbology::schemas(schemas);
         Align::schemas(schemas);
         NumberFormat::schemas(schemas);
+        Style::schemas(schemas);
+        Condition::schemas(schemas);
     }
 }
 

@@ -48,11 +48,16 @@ jobs:
       - name: Clippy (optional features)
         run: |
           cargo clippy -p ticket-core --all-features --all-targets -- -D warnings
+          cargo clippy -p ticket-core --features utoipa,validator --all-targets -- -D warnings
           cargo clippy -p ticket-printable --all-features --all-targets -- -D warnings
       - name: Test (optional features)
         run: |
           cargo test -p ticket-core --all-features
           cargo test -p ticket-printable --all-features
+      # `strict` changes what the schema and the parser answer, so the schema is
+      # also held to the crate with it off.
+      - name: Test (schema without strict)
+        run: cargo test -p ticket-core --features utoipa,validator
       # Every public item is documented (`missing_docs`); a broken intra-doc
       # link is a doc nobody can follow.
       - name: Docs

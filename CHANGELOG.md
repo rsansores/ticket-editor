@@ -15,10 +15,15 @@ the document and no mapping layer.
   named `TicketDoc`, `TicketElement`, `TicketPaper`, …. Every type and field is
   described, every string, number and list is bounded, and the element and
   image-mode unions are `oneOf` with a discriminator that maps each tag to a
-  named alternative.
+  named alternative. An element alternative (`TicketTextElement`, …) carries
+  the element's own fields beside its kind's, as the JSON does.
 - `ticket-core`, feature `validator`: `validator::Validate` for `TicketDoc`.
   Errors name the field (`elements[3].length`), with the code `range` or
   `length` and the `min` / `max` / `value` params.
+- `ticket-core`, feature `strict`: a field the document does not have is
+  refused at every level instead of ignored, and every object in the schema
+  is published with `additionalProperties: false`. Off by default, so a
+  reader of documents from a newer editor keeps loading them.
 - `ticket-core`: `ticket_core::limits`, the bounds as constants, and
   `TicketDoc::limit_violations()`, which checks them without either feature.
   The bounds limit what is stored; they do not change how a document renders.

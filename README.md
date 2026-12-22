@@ -291,7 +291,7 @@ contract, and that used to mean a hand-written mirror of every type plus a
 mapper both ways. `ticket-core` can carry `TicketDoc` itself:
 
 ```toml
-ticket-core = { version = "0.5", features = ["utoipa", "validator"] }
+ticket-core = { version = "0.5", features = ["utoipa", "validator", "strict"] }
 ```
 
 - **`utoipa`** — every document type implements `utoipa::ToSchema`, named
@@ -304,7 +304,14 @@ ticket-core = { version = "0.5", features = ["utoipa", "validator"] }
   struct can hold it with `#[validate(nested)]`. Errors name the field
   (`doc.elements[3].length`) with the code `range` or `length` and the
   `min` / `max` / `value` params.
-- **Without either feature**, `TicketDoc::limit_violations()` returns the same
+- **`strict`** — a field the document does not have is refused, at every
+  level, instead of ignored, and every object in the schema is published
+  closed (`additionalProperties: false`). serde names the place: the field's
+  own path (`doc.paper.colour`), or, for a field on an element or inside its
+  `mode` / `number`, the element's path (`doc.elements[3]`) with the field in
+  the message. Leave it off where documents written by a newer editor must
+  still load (a printer, a device).
+- **Without any of them**, `TicketDoc::limit_violations()` returns the same
   findings as plain data, and `ticket_core::limits` holds the bounds as
   constants. The bounds are the same ones the schema publishes; they keep a
   stored document to a sane size and never change how a document renders.
@@ -316,8 +323,6 @@ struct SaveTemplate {
     doc: ticket_core::TicketDoc,
 }
 ```
-
-Unknown fields are ignored on input, like every other `ticket-core` type.
 
 ## Features
 
@@ -347,7 +352,7 @@ configured in the drawer — no template language to learn:
 ```
 crates/ticket-core            # the renderer + schema (native + wasm), the crates.io package
                               #   features: normalize (shrink for transport), escpos (print), bundled-fonts,
-                              #             utoipa (OpenAPI schema), validator (bounds as Validate)
+                              #             utoipa (OpenAPI schema), validator (bounds as Validate), strict (refuse unknown fields)
 crates/ticket-wasm            # wasm-bindgen wrapper (build tool; produces the browser bundle)
 crates/ticket-printable       # derive an annotated model into the variables JSON (DB/framework-agnostic)
 crates/ticket-printable-derive# the #[derive(Printable)] proc-macro

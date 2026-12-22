@@ -49,6 +49,12 @@ utoipa = ["dep:utoipa"]
 # host validates the document inside its own request type with
 # `#[validate(nested)]` and a refusal names the field as the body nests it.
 validator = ["dep:validator"]
+# Refuse a field the document does not have, at every level, instead of
+# ignoring it, and publish every object in the `utoipa` schema as closed
+# (`additionalProperties: false`). Off by default — a renderer that reads
+# documents written by a newer editor should not reject them; an API that
+# accepts documents from strangers may want to.
+strict = []
 
 [[example]]
 name = "print"
@@ -62,3 +68,5 @@ base64 = "0.22"
 image = { workspace = true }
 # Only to nest a `TicketDoc` in a derived request type, as a host does.
 validator = { workspace = true, features = ["derive"] }
+# Only to read the path a refusal is raised at, as a host's extractor does.
+serde_path_to_error = "0.1"

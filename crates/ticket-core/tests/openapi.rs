@@ -13,6 +13,9 @@ use serde_json::{json, Value};
 use ticket_core::TicketDoc;
 use utoipa::OpenApi;
 
+mod common;
+use common::full_doc;
+
 #[derive(OpenApi)]
 #[openapi(components(schemas(TicketDoc)))]
 struct Api;
@@ -25,61 +28,6 @@ fn components(spec: &Value) -> &serde_json::Map<String, Value> {
     spec["components"]["schemas"]
         .as_object()
         .expect("components")
-}
-
-/// A document that sets every field the schema has, in every alternative.
-fn full_doc() -> Value {
-    let base = |id: &str, row: u32| {
-        json!({
-            "id": id, "row": row, "col": 1, "y_offset": 0.5,
-            "style": { "bold": true, "italic": true, "scale": 2, "valign": "top", "font": "mono" },
-            "condition": { "var": "sale.total", "op": "gt", "value": "0" }
-        })
-    };
-    let with = |mut base: Value, kind: Value| {
-        for (k, v) in kind.as_object().expect("object") {
-            base[k] = v.clone();
-        }
-        base
-    };
-    json!({
-        "version": 2,
-        "paper": {
-            "width_chars": 48, "margin_left_chars": 1, "margin_right_chars": 1,
-            "margin_top_lines": 1, "margin_bottom_lines": 1, "cell_width_px": 12,
-            "cell_height_px": 22, "font_px": 20.0, "min_rows": 10
-        },
-        "elements": [
-            with(base("t", 0), json!({ "type": "text", "content": "TOTAL" })),
-            with(base("i", 1), json!({
-                "type": "image", "data": "iVBORw0KGgo=", "from_variable": false, "w": 4, "h": 2,
-                "mode": { "kind": "threshold", "level": 128 }
-            })),
-            with(base("d", 3), json!({
-                "type": "image", "data": "sale.signature", "from_variable": true, "w": 4, "h": 2,
-                "mode": { "kind": "dither" }
-            })),
-            with(base("q", 5), json!({ "type": "qr", "value": "x", "from_variable": false, "size": 4 })),
-            with(base("b", 9), json!({
-                "type": "barcode", "value": "123", "from_variable": false, "symbology": "code39",
-                "width": 20, "height": 2
-            })),
-            with(base("m", 11), json!({ "type": "marker", "name": "cut" })),
-            with(base("v", 12), json!({
-                "type": "variable", "path": "sale.total", "length": 10, "align": "right",
-                "wrap": true, "max_lines": 2,
-                "number": { "decimals": 2, "rounding": "half_even", "thousands": true },
-                "date_format": "DD/MM/YYYY"
-            })),
-        ],
-        "regions": [{
-            "id": "lines", "start_row": 12, "end_row": 13, "source": "sale.lines",
-            "condition": { "var": "sale.lines", "op": "is_set", "value": "" },
-            "computed": [{ "name": "amount", "formula": "qty * price" }]
-        }],
-        "computed": [{ "name": "total", "formula": "sum(sale.lines, amount)" }],
-        "font": "mono"
-    })
 }
 
 #[derive(Clone, Debug)]
@@ -455,4 +403,40 @@ fn every_published_bound_is_the_bound_enforced() {
         }
     }
     assert!(checked > 60, "only {checked} bounds were tried");
+}
+
+/// Every object schema, components and the objects inline in them.
+fn object_schemas<'s>(name: &str, schema: &'s Value, out: &mut Vec<(String, &'s Value)>) {
+    if schema.get("properties").is_some() {
+        out.push((name.to_string(), schema));
+    }
+    for (key, below) in schema.as_object().into_iter().flatten() {
+        if below.is_object() || below.is_array() {
+            for (i, item) in below
+                .as_array()
+                .map_or(vec![below], |a| a.iter().collect())
+                .into_iter()
+                .enumerate()
+            {
+                object_schemas(&format!("{name}.{key}[{i}]"), item, out);
+            }
+        }
+    }
+}
+
+#[test]
+fn every_object_is_closed_exactly_when_unknown_fields_are_refused() {
+    let spec = spec();
+    let mut objects = Vec::new();
+    for (name, schema) in components(&spec) {
+        object_schemas(name, schema, &mut objects);
+    }
+    assert!(objects.len() >= 15, "only {} objects", objects.len());
+    for (name, schema) in objects {
+        assert_eq!(
+            schema.get("additionalProperties"),
+            cfg!(feature = "strict").then(|| json!(false)).as_ref(),
+            "{name}"
+        );
+    }
 }
